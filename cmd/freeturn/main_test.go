@@ -54,7 +54,7 @@ func TestLookOfPhase(t *testing.T) {
 	cases := map[model.Phase]trayLook{
 		model.PhaseIdle:         lookIdle,
 		model.PhaseConnecting:   lookBusy,
-		model.PhaseCaptcha:      lookBusy,
+		model.PhaseVKLogin:      lookBusy,
 		model.PhaseReconnecting: lookBusy,
 		model.PhaseConnected:    lookOn,
 		model.PhaseError:        lookError,

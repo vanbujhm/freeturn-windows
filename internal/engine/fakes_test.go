@@ -85,8 +85,12 @@ type fakeCore struct {
 	silent  bool   // ядро молчит: connected не приходит сам
 	onStart func() // вызывается до возврата Start, как событие, обогнавшее его
 
-	mu    sync.Mutex
-	rates [4]int64 // txTotal, rxTotal, txRate, rxRate
+	mu      sync.Mutex
+	rates   [4]int64 // txTotal, rxTotal, txRate, rxRate
+	has     bool     // есть сохранённая сессия VK
+	cookies string   // куки последнего принятого SetVKSession
+	ua      string
+	setErr  error // ошибка SetVKSession: куки не разобрались
 }
 
 func (f *fakeCore) Start(_ model.Profile, _ netip.AddrPort) error {
@@ -111,6 +115,41 @@ func (f *fakeCore) Rates() (int64, int64, int64, int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.rates[0], f.rates[1], f.rates[2], f.rates[3]
+}
+
+// SetVKSession, CancelVKAuth и ClearVKSession пишутся в журнал, HasVKSession нет: движок
+// спрашивает его при каждом событии ядра, и журнал шагов это бы засорило.
+func (f *fakeCore) SetVKSession(cookies, userAgent string) error {
+	_ = f.log.hit("core.vk.set")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.setErr != nil {
+		return f.setErr
+	}
+	f.cookies, f.ua, f.has = cookies, userAgent, true
+	return nil
+}
+
+func (f *fakeCore) CancelVKAuth() { _ = f.log.hit("core.vk.cancel") }
+
+func (f *fakeCore) ClearVKSession() error {
+	_ = f.log.hit("core.vk.clear")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.has = false
+	return nil
+}
+
+func (f *fakeCore) HasVKSession() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.has
+}
+
+func (f *fakeCore) setHas(has bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.has = has
 }
 
 func (f *fakeCore) setRates(txTotal, rxTotal, txRate, rxRate int64) {
@@ -532,6 +571,9 @@ func newHarness(t *testing.T, tune ...func(*Deps)) *harness {
 			if strings.Contains(msg, "CALL_FULL") {
 				return model.ErrCallFull
 			}
+			if strings.Contains(msg, "VK_SESSION") {
+				return model.ErrVKLogin
+			}
 			return model.ErrCore
 		},
 		OnChange: func(st model.Status) {
@@ -636,6 +678,11 @@ var errBoom = errors.New("сбой заглушки")
 
 func withCoreTimeout(d time.Duration) func(*Deps) {
 	return func(deps *Deps) { deps.CoreTimeout = d }
+}
+
+// withVKSession: сессия VK сохранена ещё до создания движка.
+func withVKSession() func(*Deps) {
+	return func(deps *Deps) { deps.Core.(*fakeCore).has = true }
 }
 
 func withHandshakeTimeout(d time.Duration) func(*Deps) {

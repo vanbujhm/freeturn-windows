@@ -134,6 +134,12 @@ type ConnectRequest struct {
 	Options Options
 }
 
+// VKSession передаётся от окна службе после входа в VK: куки учётной записи и User-Agent
+// окна входа. Обратно служба куки не отдаёт, в журнал они не пишутся.
+type VKSession struct {
+	Cookies, UserAgent string
+}
+
 // Physical описывает физический интерфейс, через который идёт трафик мимо туннеля.
 type Physical struct {
 	LUID               uint64

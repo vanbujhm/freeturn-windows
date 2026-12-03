@@ -116,7 +116,6 @@ type testEnv struct {
 	dir      string
 	now      time.Time
 	events   *[]emitted
-	opened   *[]string
 	autostar *[]bool
 	// pickPath и pickErr - ответ диалога выбора файла, picked - аргументы его вызовов.
 	pickPath string
@@ -135,7 +134,6 @@ func newEnv(t *testing.T) *testEnv {
 		svc: &fakeService{}, store: store, dir: dir,
 		now:      time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC),
 		events:   new([]emitted),
-		opened:   new([]string),
 		autostar: new([]bool),
 	}
 	env.api = newAPI(apiDeps{
@@ -148,7 +146,6 @@ func newEnv(t *testing.T) *testEnv {
 		},
 		SetAutostart: func(on bool) error { *env.autostar = append(*env.autostar, on); return nil },
 		DesktopDir:   func() (string, error) { return dir, nil },
-		OpenURL:      func(u string) error { *env.opened = append(*env.opened, u); return nil },
 		Now:          func() time.Time { return env.now },
 		PickFile: func(title, filterName, pattern string) (string, error) {
 			env.picked = append(env.picked, [3]string{title, filterName, pattern})
@@ -590,26 +587,6 @@ func TestSaveDiagnostics(t *testing.T) {
 	e.svc.statusErr = ipc.ErrClosed
 	if _, err := e.api.SaveDiagnostics(); apiCode(t, err) != codeServiceDown {
 		t.Fatalf("без службы: %v", err)
-	}
-}
-
-func TestOpenCaptchaInBrowser(t *testing.T) {
-	e := newEnv(t)
-	if apiCode(t, e.api.OpenCaptchaInBrowser()) != codeNoCaptcha {
-		t.Fatal("без капчи браузер открыт")
-	}
-	for _, bad := range []string{"file:///C:/Windows/System32/calc.exe", "https://captcha.example.test/page", "http://evil.example/"} {
-		e.svc.status = model.Status{Phase: model.PhaseCaptcha, CaptchaURL: bad}
-		if apiCode(t, e.api.OpenCaptchaInBrowser()) != codeNoCaptcha || len(*e.opened) != 0 {
-			t.Fatalf("внешний адрес %q открыт", bad)
-		}
-	}
-	e.svc.status.CaptchaURL = "http://127.0.0.1:5000/page?x=1"
-	if err := e.api.OpenCaptchaInBrowser(); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(*e.opened, []string{"http://127.0.0.1:5000/page?x=1"}) {
-		t.Fatalf("открыто %v", *e.opened)
 	}
 }
 

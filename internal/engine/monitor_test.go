@@ -191,11 +191,11 @@ func TestNetworkLostHoldsPhase(t *testing.T) {
 		t.Errorf("статус %+v", st)
 	}
 
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
-	h.e.OnCaptcha("", false)
+	h.e.OnCoreState("auth_required", 2, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
+	h.e.OnCoreState("connected", 2, 12, "")
 	if st := h.e.Status(); st.Phase != model.PhaseReconnecting {
-		t.Errorf("после капчи статус %+v", st)
+		t.Errorf("после входа в VK статус %+v", st)
 	}
 }
 
@@ -370,20 +370,19 @@ func TestRetryKeepsFirewallFirst(t *testing.T) {
 }
 
 // Наблюдатель выжидает 2 с тишины, а ядро за это время успевает восстановиться и открыть
-// капчу. Событие о возвращении сети теряется, и без сверки в такте фаза осталась бы
+// вход в VK. Событие о возвращении сети теряется, и без сверки в такте фаза осталась бы
 // Reconnecting до конца сессии, а исключения на старом интерфейсе.
-func TestNetworkReturnedUnderCaptcha(t *testing.T) {
+func TestNetworkReturnedUnderVKLogin(t *testing.T) {
 	h := newHarness(t)
 	h.up(subnetRequest())
 	h.net.setPhysical(model.Physical{}, netcfg.ErrNoNetwork)
 	h.e.NetworkChanged()
 
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
 	ph := otherPhysical()
 	h.net.setPhysical(ph, nil)
 	h.e.NetworkChanged()
-	h.e.OnCaptcha("", false)
 	h.e.OnCoreState("connected", 3, 12, "")
 
 	h.e.Tick(time.Now())
@@ -423,19 +422,20 @@ func TestNetworkReturnReadFails(t *testing.T) {
 	h.wantCalled("net.bypassClear", "core.reconnect")
 }
 
-// Смена сети под капчей на живом туннеле: событие не действует, такт после капчи догоняет.
-func TestNetworkMovedUnderCaptcha(t *testing.T) {
+// Смена сети во время входа в VK на живом туннеле: событие не действует, такт после входа
+// догоняет.
+func TestNetworkMovedUnderVKLogin(t *testing.T) {
 	h := newHarness(t)
 	h.up(subnetRequest())
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
 	ph := otherPhysical()
 	h.net.setPhysical(ph, nil)
 	h.e.NetworkChanged()
 	h.e.Tick(time.Now())
 	h.wantNotCalled("core.reconnect")
 
-	h.e.OnCaptcha("", false)
+	h.e.OnCoreState("connected", 3, 12, "")
 	h.e.Tick(time.Now())
 
 	if got := h.net.bypassPhysical(); got.LUID != ph.LUID {
@@ -508,14 +508,14 @@ func TestNetworkChangedOutsideSession(t *testing.T) {
 			t.Error("FindPhysical вызван во время подключения")
 		}
 	})
-	t.Run("капча", func(t *testing.T) {
+	t.Run("вход в VK", func(t *testing.T) {
 		h := newHarness(t)
 		h.up(subnetRequest())
-		h.e.OnCaptcha(captchaURL, true)
+		h.e.OnCoreState("auth_required", 0, 12, "")
 		finds := h.net.findCount()
 		h.e.NetworkChanged()
 		if h.net.findCount() != finds {
-			t.Error("FindPhysical вызван при открытой капче")
+			t.Error("FindPhysical вызван во время входа в VK")
 		}
 	})
 	t.Run("после отключения", func(t *testing.T) {
@@ -981,14 +981,14 @@ func (h *harness) staleSetup(now time.Time) int {
 
 // Проверка нужна только там, где ядро считает себя подключённым.
 func TestStaleHandshakeOnlyWhenCoreConnected(t *testing.T) {
-	cases := map[string]string{"подключается": "connecting", "капча": "captcha"}
+	cases := map[string]string{"подключается": "connecting", "вход в VK": "auth_required"}
 	for name, state := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			now := time.Now()
 			from := h.staleSetup(now)
 
-			// Автоматическая капча идёт при живых потоках, фаза остаётся Connected.
+			// Потоки ещё живы, но ядро не в connected: рукопожатие не проверяется.
 			h.e.OnCoreState(state, 1, 12, "")
 			h.dev.send(1500)
 			h.e.Tick(now)
@@ -1026,7 +1026,7 @@ func TestStaleHandshakeSkippedWithoutNetwork(t *testing.T) {
 }
 
 // Сон старит рукопожатие, а Wake сам решает, живы ли аллокации. Reconnect поверх него
-// пересоздал бы живой канал ценой похода за реквизитами и капчи.
+// пересоздал бы живой канал ценой похода за реквизитами.
 func TestWakeDefersStaleCheck(t *testing.T) {
 	h := newHarness(t)
 	now := time.Now()

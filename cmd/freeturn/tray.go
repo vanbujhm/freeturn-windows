@@ -72,7 +72,7 @@ func lookOfPhase(p model.Phase) trayLook {
 	switch p {
 	case model.PhaseConnected:
 		return lookOn
-	case model.PhaseConnecting, model.PhaseCaptcha, model.PhaseReconnecting:
+	case model.PhaseConnecting, model.PhaseVKLogin, model.PhaseReconnecting:
 		return lookBusy
 	case model.PhaseBlocked:
 		return lookBlocked

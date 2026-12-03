@@ -19,6 +19,14 @@ type Core interface {
 	Reconnect()
 	Wake()
 	Rates() (txTotal, rxTotal, txRate, rxRate int64)
+	// SetVKSession сохраняет сессию VK и отдаёт её ядру, если оно ждёт входа. Ошибка разбора
+	// может цитировать куки.
+	SetVKSession(cookies, userAgent string) error
+	// CancelVKAuth прерывает ожидание входа: ядро завершит подключение ошибкой.
+	CancelVKAuth()
+	ClearVKSession() error
+	// HasVKSession может читать диск, поэтому под Engine.mu не вызывается.
+	HasVKSession() bool
 }
 
 // TunnelDevice - работающее устройство WireGuard с адаптером.

@@ -9,6 +9,7 @@
 //   - ctl упорядочивает команды Connect, Disconnect, ArmBlock, AwaitProfile;
 //   - mu защищает статус и поля сессии, при вызовах зависимостей не держится;
 //   - notifyMu держит порядок OnChange, берётся раньше mu;
+//   - vkMu упорядочивает обновления признака сессии VK, берётся раньше notifyMu;
 //   - fwMu держится на время одного вызова брандмауэра. Вызовы не пересекаются, исключение
 //     одно: зависшую установку Disconnect обходит через Disable, см. awaitRollback;
 //   - session.netMu разводит монитор и откат, берётся раньше fwMu и mu. Команд монитор не
@@ -44,11 +45,11 @@ const (
 
 // Состояния ядра, которые приходят в OnCoreState.
 const (
-	coreIdle       = "idle"
-	coreConnecting = "connecting"
-	coreConnected  = "connected"
-	coreCaptcha    = "captcha"
-	coreError      = "error"
+	coreIdle         = "idle"
+	coreConnecting   = "connecting"
+	coreConnected    = "connected"
+	coreAuthRequired = "auth_required"
+	coreError        = "error"
 )
 
 // minConfigToken - длина, с которой слово неразобранного конфига считается секретом.
@@ -56,6 +57,10 @@ const minConfigToken = 16
 
 // ErrBusy: подключение или отключение уже идёт.
 var ErrBusy = errors.New("engine: подключение уже идёт")
+
+// ErrVKCookies: ядро не приняло куки VK. Текст ошибки ядра наружу не идёт: он может
+// цитировать куки.
+var ErrVKCookies = errors.New("куки VK не подходят")
 
 // errDisconnected - причина отмены по команде Disconnect.
 var errDisconnected = errors.New("engine: отключено по команде")
@@ -82,7 +87,7 @@ type session struct {
 	cancel  context.CancelCauseFunc
 	done    chan struct{} // закрыт после отката
 	coreUp  chan struct{} // закрыт при первом connected от ядра
-	captcha chan struct{} // ёмкость 1: капча открылась или закрылась, таймер шага 3 смотрит статус
+	vkLogin chan struct{} // ёмкость 1: вход в VK начался или кончился, таймер шага 3 смотрит статус
 
 	// netMu держит монитор, пока он трогает сеть или ядро, и откат целиком. Иначе опоздавший
 	// SetBypass оставил бы маршруты после ClearBypass.
@@ -181,7 +186,7 @@ func (s *session) firewallOptions() firewall.Options {
 	}
 }
 
-// restingPhase - фаза, в которую сессия возвращается после капчи.
+// restingPhase - фаза, в которую сессия возвращается после входа в VK.
 func (s *session) restingPhase(streams int) model.Phase {
 	switch {
 	case !s.established:
@@ -193,10 +198,10 @@ func (s *session) restingPhase(streams int) model.Phase {
 	}
 }
 
-// signalCaptcha будит ожидание шага 3. Сигнал не копится: таймер смотрит статус.
-func (s *session) signalCaptcha() {
+// signalVKLogin будит ожидание шага 3. Сигнал не копится: таймер смотрит статус.
+func (s *session) signalVKLogin() {
 	select {
-	case s.captcha <- struct{}{}:
+	case s.vkLogin <- struct{}{}:
 	default:
 	}
 }
@@ -212,6 +217,12 @@ type Engine struct {
 	st   model.Status
 	sess *session
 	mask *secretmask.Masker
+	// vkSession - есть ли у ядра сохранённая сессия VK. Живёт вне st: Connect и откат
+	// заменяют статус целиком, snapshot кладёт признак в каждый снимок.
+	vkSession bool
+	// vkMu упорядочивает обновления vkSession: опрос ядра и запись идут под ним, поэтому
+	// поздний ответ ядра не затирает более новый. Берётся раньше notifyMu.
+	vkMu sync.Mutex
 
 	fwMu   sync.Mutex
 	fwOn   bool        // блокировка стоит
@@ -238,7 +249,9 @@ func New(d Deps) *Engine {
 	if d.FirewallGrace == 0 {
 		d.FirewallGrace = defaultFirewallGrace
 	}
-	return &Engine{d: d, st: model.Status{Phase: model.PhaseIdle}}
+	e := &Engine{d: d, st: model.Status{Phase: model.PhaseIdle}}
+	e.refreshVKSession()
+	return e
 }
 
 // Connect запускает подключение и сразу возвращается. Результат виден в статусе, ошибка
@@ -257,7 +270,7 @@ func (e *Engine) Connect(req model.ConnectRequest) error {
 		cancel:  cancel,
 		done:    make(chan struct{}),
 		coreUp:  make(chan struct{}),
-		captcha: make(chan struct{}, 1),
+		vkLogin: make(chan struct{}, 1),
 	}
 	busy := false
 	e.update(func(st *model.Status) bool {
@@ -337,6 +350,10 @@ func (e *Engine) OnCoreState(state string, streams, total int, errMsg string) {
 		// idle шлёт только конец session.Run, начало Run всегда публикует connecting.
 		fatal = &failure{code: model.ErrCore, msg: "ядро остановилось без команды"}
 	}
+	// Ядро просит вход, когда сессии нет или она истекла, а ошибка входа могла её стереть.
+	if state == coreAuthRequired || state == coreError {
+		e.refreshVKSession()
+	}
 	e.update(func(st *model.Status) bool {
 		s := e.sess
 		if s == nil || !s.listening {
@@ -350,56 +367,78 @@ func (e *Engine) OnCoreState(state string, streams, total int, errMsg string) {
 			return changed
 		}
 		switch state {
+		case coreAuthRequired:
+			if st.Phase != model.PhaseVKLogin {
+				st.Phase = model.PhaseVKLogin
+				s.signalVKLogin()
+				changed = true
+			}
+			return changed
 		case coreConnected:
 			if !s.coreSeen {
 				s.coreSeen = true
 				close(s.coreUp)
 			}
-			if st.Phase == model.PhaseReconnecting && !s.netLost {
-				st.Phase = model.PhaseConnected
-				changed = true
-			}
-		case coreConnecting, coreCaptcha:
-			if st.Phase == model.PhaseConnected && streams == 0 {
-				st.Phase = model.PhaseReconnecting
-				changed = true
-			}
+		}
+		switch {
+		case st.Phase == model.PhaseVKLogin && (state == coreConnecting || state == coreConnected):
+			// Ядро пошло дальше: вход кончился.
+			st.Phase = s.restingPhase(streams)
+			s.signalVKLogin()
+			changed = true
+		case state == coreConnected && st.Phase == model.PhaseReconnecting && !s.netLost:
+			st.Phase = model.PhaseConnected
+			changed = true
+		case state == coreConnecting && st.Phase == model.PhaseConnected && streams == 0:
+			st.Phase = model.PhaseReconnecting
+			changed = true
 		}
 		return changed
 	})
 }
 
-// OnCaptcha принимает страницу капчи. Пустой url закрывает её. Автоматическая проверка
-// продвинутой капчи (manual=false) идёт в AutoCaptchaURL: окно грузит страницу в скрытом
-// WebView, чтобы ядро взяло PoW из настоящего браузера. Фазу она не меняет и срок ядра не
-// останавливает.
-func (e *Engine) OnCaptcha(url string, manual bool) {
-	e.update(func(st *model.Status) bool {
-		s := e.sess
-		if s == nil || !s.listening {
+// SetVKSession отдаёт ядру куки и User-Agent после входа в VK. Работает и без подключения:
+// ядро сохраняет сессию на диск. Куки не попадают ни в журнал, ни в ошибку.
+func (e *Engine) SetVKSession(v model.VKSession) error {
+	err := e.d.Core.SetVKSession(v.Cookies, v.UserAgent)
+	e.refreshVKSession()
+	if err != nil {
+		e.logf(levelWarn, "ядро не приняло куки VK")
+		return ErrVKCookies
+	}
+	e.logf(levelInfo, "сессия VK сохранена")
+	return nil
+}
+
+// CancelVKAuth прерывает ожидание входа в VK: окно входа закрыли. Ядро завершит
+// подключение ошибкой, её покажет OnCoreState.
+func (e *Engine) CancelVKAuth() {
+	e.d.Core.CancelVKAuth()
+	e.logf(levelInfo, "вход в VK отменён")
+}
+
+// ClearVKSession стирает сохранённую сессию VK.
+func (e *Engine) ClearVKSession() error {
+	err := e.d.Core.ClearVKSession()
+	e.refreshVKSession()
+	if err != nil {
+		return err
+	}
+	e.logf(levelInfo, "сессия VK удалена")
+	return nil
+}
+
+// refreshVKSession спрашивает ядро о сессии VK и сообщает статус, если признак сменился.
+// Ядро может читать диск, поэтому mu на время вопроса не держится.
+func (e *Engine) refreshVKSession() {
+	e.vkMu.Lock()
+	defer e.vkMu.Unlock()
+	has := e.d.Core.HasVKSession()
+	e.update(func(*model.Status) bool {
+		if e.vkSession == has {
 			return false
 		}
-		switch {
-		case url == "":
-			auto := st.AutoCaptchaURL != ""
-			st.AutoCaptchaURL = ""
-			if st.Phase != model.PhaseCaptcha {
-				return auto
-			}
-			st.Phase = s.restingPhase(st.Streams)
-			st.CaptchaURL = ""
-		case manual:
-			st.Phase = model.PhaseCaptcha
-			st.CaptchaURL = url
-			st.AutoCaptchaURL = ""
-		default:
-			if st.AutoCaptchaURL == url {
-				return false
-			}
-			st.AutoCaptchaURL = url
-			return true
-		}
-		s.signalCaptcha()
+		e.vkSession = has
 		return true
 	})
 }
@@ -639,7 +678,7 @@ func (e *Engine) startCore(s *session) error {
 	return e.waitCore(s)
 }
 
-// waitCore ждёт connected. Пока открыта ручная капча, таймаут стоит, после закрытия идёт заново.
+// waitCore ждёт connected. Пока идёт вход в VK, таймаут стоит, после входа идёт заново.
 func (e *Engine) waitCore(s *session) error {
 	timer := time.NewTimer(e.d.CoreTimeout)
 	defer timer.Stop()
@@ -649,22 +688,22 @@ func (e *Engine) waitCore(s *session) error {
 			return context.Cause(s.ctx)
 		case <-s.coreUp:
 			return nil
-		case <-s.captcha:
-			if !e.captchaOpen() {
+		case <-s.vkLogin:
+			if !e.vkLoginOpen() {
 				timer.Reset(e.d.CoreTimeout)
 			}
 		case <-timer.C:
-			if !e.captchaOpen() {
+			if !e.vkLoginOpen() {
 				return &failure{code: model.ErrServerSilent, msg: "ядро не подняло потоки за отведённое время"}
 			}
 		}
 	}
 }
 
-func (e *Engine) captchaOpen() bool {
+func (e *Engine) vkLoginOpen() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.st.Phase == model.PhaseCaptcha
+	return e.st.Phase == model.PhaseVKLogin
 }
 
 // openTunnel - шаг 4: адаптер, адрес, устройство WireGuard и первое рукопожатие.
@@ -841,14 +880,14 @@ func (e *Engine) lookupDomains(s *session, ph model.Physical) [][]netip.Addr {
 	return answers
 }
 
-// markConnected - шаг 6. Открытая капча остаётся на экране. Потоки могли упасть, пока шли
+// markConnected - шаг 6. Вход в VK, если идёт, остаётся на экране. Потоки могли упасть, пока шли
 // шаги 4 и 5: тогда это уже Reconnecting.
 func (e *Engine) markConnected(s *session) {
 	now := e.d.Now()
 	e.update(func(st *model.Status) bool {
 		s.established = true
 		s.domainsAt = now
-		if st.Phase != model.PhaseCaptcha {
+		if st.Phase != model.PhaseVKLogin {
 			st.Phase = s.restingPhase(st.Streams)
 		}
 		return true
@@ -983,6 +1022,7 @@ func (e *Engine) update(fn func(*model.Status) bool) {
 func (e *Engine) snapshot() model.Status {
 	st := e.st
 	st.Warnings = slices.Clone(e.st.Warnings)
+	st.VKSession = e.vkSession
 	return st
 }
 

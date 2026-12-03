@@ -169,7 +169,6 @@ func run(args []string) error {
 		quitting atomic.Bool
 		quitOnce sync.Once
 		ready    atomic.Bool // окно и трей созданы, второй экземпляр можно обслужить
-		captcha  *captchaManager
 	)
 	// Проверка версии живёт до выхода из программы.
 	updateCtx, stopUpdates := context.WithCancel(context.Background())
@@ -238,8 +237,6 @@ func run(args []string) error {
 		},
 	})
 
-	captcha = newCaptchaManager(app, func(line string) { emit(eventLog, line) })
-
 	dir, err := dataDir()
 	if err != nil {
 		return err
@@ -284,7 +281,6 @@ func run(args []string) error {
 				if ev.Status != nil {
 					emit(eventStatus, *ev.Status)
 					tr.SetPhase(ev.Status.Phase)
-					captcha.Update(*ev.Status)
 				}
 			case ipc.KindLog:
 				emit(eventLog, ev.Log)
@@ -293,11 +289,9 @@ func run(args []string) error {
 		func() {
 			emit(eventServiceDown)
 			tr.SetDown()
-			captcha.Update(model.Status{}) // службы нет: о капче ничего не известно
 		},
 		func(st model.Status, first bool) {
 			tr.SetPhase(st.Phase)
-			captcha.Update(st)
 			api.onServiceUp(st, first)
 			if first && trayMode && st.Phase == model.PhaseBlocked {
 				showWindow()
@@ -320,7 +314,6 @@ func run(args []string) error {
 			return setAutostart(on)
 		},
 		DesktopDir: desktopDir,
-		OpenURL:    func(u string) error { return app.Browser.OpenURL(u) },
 		PickFile: func(title, filterName, pattern string) (string, error) {
 			d := app.Dialog.OpenFile().SetTitle(title).AddFilter(filterName, pattern)
 			if win != nil {

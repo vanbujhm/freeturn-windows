@@ -44,7 +44,6 @@ const (
 	codeService        = "service"
 	codeCorrupt        = "profiles_corrupt"
 	codeStorage        = "storage"
-	codeNoCaptcha      = "no_captcha"
 	codeSettings       = "settings"
 	codeBusy           = "busy"
 	codeTooManyRules   = "too_many_rules"
@@ -130,8 +129,6 @@ type apiDeps struct {
 	SetAutostart func(bool) error
 	// DesktopDir возвращает рабочий стол пользователя.
 	DesktopDir func() (string, error)
-	// OpenURL открывает адрес в браузере по умолчанию.
-	OpenURL func(string) error
 	// PickFile открывает системный диалог выбора одного файла с фильтром. Пустая строка без
 	// ошибки: человек закрыл диалог.
 	PickFile func(title, filterName, pattern string) (string, error)
@@ -146,7 +143,6 @@ type API struct {
 	emit         func(name string, data ...any)
 	setAutostart func(bool) error
 	desktopDir   func() (string, error)
-	openURL      func(string) error
 	pickFile     func(title, filterName, pattern string) (string, error)
 	now          func() time.Time
 
@@ -183,7 +179,6 @@ func (a *API) init(d apiDeps) {
 	a.emit = d.Emit
 	a.setAutostart = d.SetAutostart
 	a.desktopDir = d.DesktopDir
-	a.openURL = d.OpenURL
 	a.pickFile = d.PickFile
 	a.now = d.Now
 	a.previews = make(map[string]preview)
@@ -787,26 +782,6 @@ func (a *API) Queries(since uint64) (model.QueryPage, error) {
 func (a *API) ClearQueries() error {
 	if err := a.svc.ClearQueries(); err != nil {
 		return serviceError(err)
-	}
-	return nil
-}
-
-// OpenCaptchaInBrowser открывает страницу капчи в браузере по умолчанию. Адрес приходит
-// от службы, поэтому действует та же проверка, что у окна капчи (captchaURLAllowed): только
-// локальный адрес.
-func (a *API) OpenCaptchaInBrowser() error {
-	st, err := a.svc.Status()
-	if err != nil {
-		return serviceError(err)
-	}
-	if st.Phase != model.PhaseCaptcha || st.CaptchaURL == "" {
-		return newError(codeNoCaptcha, "капча сейчас не запрошена", nil)
-	}
-	if !captchaURLAllowed(st.CaptchaURL) {
-		return newError(codeNoCaptcha, "адрес капчи не похож на локальную страницу", nil)
-	}
-	if err := a.openURL(st.CaptchaURL); err != nil {
-		return newError(codeStorage, "не удалось открыть браузер", err)
 	}
 	return nil
 }

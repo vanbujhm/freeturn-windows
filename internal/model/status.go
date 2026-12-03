@@ -6,7 +6,7 @@ type Phase string
 const (
 	PhaseIdle         Phase = "idle"
 	PhaseConnecting   Phase = "connecting"
-	PhaseCaptcha      Phase = "captcha"
+	PhaseVKLogin      Phase = "vk_login"
 	PhaseConnected    Phase = "connected"
 	PhaseReconnecting Phase = "reconnecting"
 	PhaseError        Phase = "error"
@@ -57,13 +57,10 @@ type Status struct {
 	Detail                           string
 	Streams, Total                   int
 	TxRate, RxRate, TxTotal, RxTotal int64
-	// CaptchaURL непусто только в PhaseCaptcha.
-	CaptchaURL string
-	// AutoCaptchaURL - страница автоматической проверки продвинутой капчи. Окно грузит её
-	// в скрытом WebView, человек её не видит, фаза не меняется.
-	AutoCaptchaURL string
-	ProfileID      string
-	Warnings       []Warning
+	ProfileID                        string
+	Warnings                         []Warning
 	// AwaitingProfile: служба перезапустилась и ждёт профиль от окна.
 	AwaitingProfile bool
+	// VKSession: у ядра есть сохранённая сессия VK, вход перед подключением не нужен.
+	VKSession bool
 }

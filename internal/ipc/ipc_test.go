@@ -222,11 +222,11 @@ func TestBroadcastReachesAllClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	srv.Broadcast(Event{Kind: "status", Status: &model.Status{Phase: model.PhaseCaptcha, CaptchaURL: "https://captcha.example.test/x"}})
+	srv.Broadcast(Event{Kind: "status", Status: &model.Status{Phase: model.PhaseVKLogin, VKSession: true}})
 	srv.Broadcast(Event{Kind: "log", Log: "строка журнала"})
 	for i, ch := range []chan Event{ch1, ch2} {
 		ev := recvEvent(t, ch)
-		if ev.Kind != "status" || ev.Status == nil || ev.Status.Phase != model.PhaseCaptcha || ev.Status.CaptchaURL == "" {
+		if ev.Kind != "status" || ev.Status == nil || ev.Status.Phase != model.PhaseVKLogin || !ev.Status.VKSession {
 			t.Errorf("клиент %d: %+v", i, ev)
 		}
 		ev = recvEvent(t, ch)

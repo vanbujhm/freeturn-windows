@@ -20,8 +20,6 @@ import (
 	"github.com/vanbujhm/freeturn-windows/internal/secretmask"
 )
 
-const captchaURL = "http://127.0.0.1:1/"
-
 // disconnectAsync запускает Disconnect и возвращает канал его завершения.
 func disconnectAsync(e *Engine) <-chan struct{} {
 	done := make(chan struct{})
@@ -210,126 +208,73 @@ func TestRollbackOtherSteps(t *testing.T) {
 	}
 }
 
-func TestCaptchaManualPhase(t *testing.T) {
+func TestAuthRequiredSetsVKLogin(t *testing.T) {
 	h := newHarness(t)
 	h.core.silent = true
 	h.connect(testRequest())
 	h.waitCall("core.start")
-	h.e.OnCaptcha(captchaURL, true)
-	st := h.waitPhase(model.PhaseCaptcha)
-	if st.CaptchaURL != captchaURL {
-		t.Errorf("CaptchaURL = %q", st.CaptchaURL)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	if st := h.waitPhase(model.PhaseVKLogin); st.Total != 12 {
+		t.Errorf("статус %+v", st)
 	}
 }
 
-func TestCaptchaSuspendsCoreTimeout(t *testing.T) {
+func TestVKLoginPausesCoreTimeout(t *testing.T) {
 	h := newHarness(t, withCoreTimeout(5*time.Millisecond))
 	h.core.silent = true
-	h.core.onStart = func() { h.e.OnCaptcha(captchaURL, true) }
+	h.core.onStart = func() { h.e.OnCoreState("auth_required", 0, 12, "") }
 	h.connect(testRequest())
 	h.waitCall("core.start")
 
 	time.Sleep(30 * time.Millisecond)
-	if st := h.e.Status(); st.Phase != model.PhaseCaptcha {
-		t.Fatalf("таймаут сработал при открытой капче: %+v", st)
+	if st := h.e.Status(); st.Phase != model.PhaseVKLogin {
+		t.Fatalf("таймаут сработал во время входа в VK: %+v", st)
 	}
 	h.wantNotCalled("core.stop")
 
-	// Капчу закрыли, а потоков нет: таймаут снова идёт.
-	h.e.OnCaptcha("", false)
+	// Вход закончен, а потоков нет: таймаут снова идёт.
+	h.e.OnCoreState("connecting", 0, 12, "")
 	st := h.waitPhase(model.PhaseError)
 	if st.Code != model.ErrServerSilent {
 		t.Errorf("Code = %q", st.Code)
 	}
 }
 
-func TestCaptchaAutoHidden(t *testing.T) {
+func TestVKLoginLeavesOnCoreProgress(t *testing.T) {
 	h := newHarness(t)
 	h.core.silent = true
 	h.connect(testRequest())
 	h.waitCall("core.start")
-	h.e.OnCaptcha(captchaURL, false)
-	if st := h.e.Status(); st.Phase != model.PhaseConnecting || st.CaptchaURL != "" || st.AutoCaptchaURL != captchaURL {
-		t.Errorf("статус %+v", st)
-	}
-}
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
 
-// Автоматическая проверка продвинутой капчи: окно грузит страницу в скрытом WebView, ядро
-// берёт из неё PoW. Пустой адрес снимает страницу, фаза не меняется.
-func TestCaptchaAutoClosed(t *testing.T) {
-	h := newHarness(t)
-	h.connect(testRequest())
-	h.waitPhase(model.PhaseConnected)
-	h.e.OnCaptcha(captchaURL, false)
-	if st := h.e.Status(); st.Phase != model.PhaseConnected || st.AutoCaptchaURL != captchaURL {
-		t.Fatalf("статус %+v", st)
-	}
-	h.e.OnCaptcha("", false)
-	if st := h.e.Status(); st.Phase != model.PhaseConnected || st.AutoCaptchaURL != "" {
-		t.Fatalf("после закрытия %+v", st)
-	}
-}
+	h.e.OnCoreState("connecting", 0, 12, "")
+	h.waitPhase(model.PhaseConnecting)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
 
-// Ручная капча после автоматической: адрес автопроверки снимается, страница одна.
-func TestCaptchaManualReplacesAuto(t *testing.T) {
-	h := newHarness(t)
-	h.core.silent = true
-	h.connect(testRequest())
-	h.waitCall("core.start")
-	h.e.OnCaptcha(captchaURL, false)
-	h.e.OnCaptcha(captchaURL+"manual", true)
-	st := h.waitPhase(model.PhaseCaptcha)
-	if st.AutoCaptchaURL != "" || st.CaptchaURL != captchaURL+"manual" {
-		t.Fatalf("статус %+v", st)
-	}
-}
-
-func TestCaptchaAutoDoesNotSuspendTimeout(t *testing.T) {
-	h := newHarness(t, withCoreTimeout(5*time.Millisecond))
-	h.core.silent = true
-	h.core.onStart = func() { h.e.OnCaptcha(captchaURL, false) }
-	h.connect(testRequest())
-	if st := h.waitPhase(model.PhaseError); st.Code != model.ErrServerSilent {
-		t.Errorf("Code = %q", st.Code)
-	}
-}
-
-func TestCaptchaClosed(t *testing.T) {
-	h := newHarness(t)
-	h.core.silent = true
-	h.connect(testRequest())
-	h.waitCall("core.start")
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
-
-	h.e.OnCaptcha("", false)
-
-	st := h.waitPhase(model.PhaseConnecting)
-	if st.CaptchaURL != "" {
-		t.Errorf("CaptchaURL = %q", st.CaptchaURL)
-	}
 	h.e.OnCoreState("connected", 1, 12, "")
-	h.waitPhase(model.PhaseConnected)
+	if st := h.waitPhase(model.PhaseConnected); st.Streams != 1 {
+		t.Errorf("Streams = %d", st.Streams)
+	}
 }
 
-// Капча пришла, пока идут шаги 4 и 5: они не ждут её, а закрытие вернёт в Connected.
-func TestCaptchaAfterCoreConnected(t *testing.T) {
+// Вход в VK запросили, пока идут шаги 4 и 5: они не ждут его, фаза остаётся vk_login.
+func TestVKLoginAfterCoreConnected(t *testing.T) {
 	h := newHarness(t)
 	release := h.log.hold("fw.enable")
 	defer release()
 	h.connect(testRequest())
 	h.waitCall("fw.enable")
-	h.e.OnCaptcha(captchaURL, true)
+	h.e.OnCoreState("auth_required", 0, 12, "")
 	release()
 
 	h.waitCall("net.routes")
-	st := h.waitPhase(model.PhaseCaptcha)
-	if st.CaptchaURL != captchaURL {
-		t.Errorf("CaptchaURL = %q", st.CaptchaURL)
+	h.waitFor("подключение закончено", func() bool { return h.establishedNow() })
+	if st := h.e.Status(); st.Phase != model.PhaseVKLogin {
+		t.Fatalf("статус %+v", st)
 	}
 	h.e.OnCoreState("connected", 3, 12, "")
-	h.waitFor("подключение закончено", func() bool { return h.establishedNow() })
-	h.e.OnCaptcha("", false)
 	h.waitPhase(model.PhaseConnected)
 }
 
@@ -339,18 +284,138 @@ func (h *harness) establishedNow() bool {
 	return h.e.sess != nil && h.e.sess.established
 }
 
-// Капча в уже работающем туннеле: потоки упали до нуля, после закрытия это Reconnecting.
-func TestCaptchaWhileConnected(t *testing.T) {
+// VK завершил сессию в работающем туннеле: ядро снова просит вход, после него потоков ещё
+// нет, это Reconnecting.
+func TestAuthRequiredWhileConnected(t *testing.T) {
 	h := newHarness(t)
 	h.connect(testRequest())
 	h.waitPhase(model.PhaseConnected)
 
-	h.e.OnCoreState("captcha", 0, 12, "")
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
-	h.e.OnCaptcha("", false)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
+	h.e.OnCoreState("connecting", 0, 12, "")
 	h.waitPhase(model.PhaseReconnecting)
 	h.wantNotCalled("net.clear")
+	h.e.OnCoreState("connected", 2, 12, "")
+	h.waitPhase(model.PhaseConnected)
+}
+
+func TestVKSessionInStatus(t *testing.T) {
+	h := newHarness(t, withVKSession())
+	if st := h.e.Status(); !st.VKSession || st.Phase != model.PhaseIdle {
+		t.Errorf("статус %+v", st)
+	}
+	if h := newHarness(t); h.e.Status().VKSession {
+		t.Error("VKSession без сохранённой сессии")
+	}
+}
+
+// Connect заменяет статус целиком, признак сессии при этом не теряется.
+func TestVKSessionSurvivesConnect(t *testing.T) {
+	h := newHarness(t, withVKSession())
+	h.core.silent = true
+	h.connect(testRequest())
+	h.waitCall("core.start")
+	for _, st := range h.changeLog() {
+		if st.Phase == model.PhaseConnecting {
+			if !st.VKSession {
+				t.Errorf("статус Connecting без VKSession: %+v", st)
+			}
+			return
+		}
+	}
+	t.Fatalf("Connecting не сообщён: %+v", h.changeLog())
+}
+
+const (
+	testCookies = "remixsid=secretcookie0000000000; remixstid=secretcookie1111111111"
+	testUA      = "Mozilla/5.0 (Windows NT 10.0) test"
+)
+
+// wantNoCookies проверяет, что куки не попали в журнал.
+func (h *harness) wantNoCookies() {
+	h.t.Helper()
+	for _, line := range h.logLines() {
+		if strings.Contains(line, "secretcookie") {
+			h.t.Errorf("куки в журнале: %q", line)
+		}
+	}
+}
+
+func TestSetVKSessionRefreshes(t *testing.T) {
+	h := newHarness(t)
+	if err := h.e.SetVKSession(model.VKSession{Cookies: testCookies, UserAgent: testUA}); err != nil {
+		t.Fatal(err)
+	}
+	h.core.mu.Lock()
+	cookies, ua := h.core.cookies, h.core.ua
+	h.core.mu.Unlock()
+	if cookies != testCookies || ua != testUA {
+		t.Errorf("ядро получило %q, %q", cookies, ua)
+	}
+	changes := h.changeLog()
+	if len(changes) == 0 || !changes[len(changes)-1].VKSession {
+		t.Errorf("OnChange: %+v", changes)
+	}
+	if !h.e.Status().VKSession {
+		t.Error("VKSession = false")
+	}
+	h.wantNoCookies()
+}
+
+// Ошибка разбора куки ядра может цитировать их, поэтому наружу идёт только ErrVKCookies.
+func TestSetVKSessionBadCookies(t *testing.T) {
+	h := newHarness(t)
+	h.core.setErr = errors.New("vk: bad cookie remixsid=secretcookie0000000000")
+	err := h.e.SetVKSession(model.VKSession{Cookies: testCookies, UserAgent: testUA})
+	if !errors.Is(err, ErrVKCookies) {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "secretcookie") || strings.Contains(err.Error(), "vk: bad cookie") {
+		t.Errorf("текст ядра в ошибке: %q", err)
+	}
+	if h.e.Status().VKSession {
+		t.Error("VKSession = true после отказа")
+	}
+	h.wantNoCookies()
+}
+
+func TestClearVKSessionRefreshes(t *testing.T) {
+	h := newHarness(t, withVKSession())
+	if err := h.e.ClearVKSession(); err != nil {
+		t.Fatal(err)
+	}
+	h.wantCalled("core.vk.clear")
+	if h.e.Status().VKSession {
+		t.Error("VKSession = true после очистки")
+	}
+	changes := h.changeLog()
+	if len(changes) == 0 || changes[len(changes)-1].VKSession {
+		t.Errorf("OnChange: %+v", changes)
+	}
+}
+
+func TestCancelVKAuth(t *testing.T) {
+	h := newHarness(t)
+	h.e.CancelVKAuth()
+	h.wantCalled("core.vk.cancel")
+}
+
+// Ядро стёрло истёкшую сессию и завершило подключение: признак сессии снимается вместе с ошибкой.
+func TestCoreErrorRefreshesVKSession(t *testing.T) {
+	h := newHarness(t, withVKSession())
+	h.connect(testRequest())
+	h.waitPhase(model.PhaseConnected)
+	if !h.e.Status().VKSession {
+		t.Fatal("VKSession = false до ошибки")
+	}
+
+	h.core.setHas(false)
+	h.e.OnCoreState("error", 0, 12, "fatal: VK_SESSION_EXPIRED")
+	h.waitFor("ошибка vk_login", func() bool { return h.e.Status().Code == model.ErrVKLogin })
+	if st := h.e.Status(); st.VKSession {
+		t.Errorf("статус %+v", st)
+	}
 }
 
 func TestCoreReconnectFlipsPhase(t *testing.T) {
@@ -383,18 +448,18 @@ func TestDisconnectDuringConnecting(t *testing.T) {
 	}
 }
 
-func TestDisconnectDuringCaptcha(t *testing.T) {
+func TestDisconnectDuringVKLogin(t *testing.T) {
 	h := newHarness(t)
 	h.core.silent = true
 	h.connect(testRequest())
 	h.waitCall("core.start")
-	h.e.OnCaptcha(captchaURL, true)
-	h.waitPhase(model.PhaseCaptcha)
+	h.e.OnCoreState("auth_required", 0, 12, "")
+	h.waitPhase(model.PhaseVKLogin)
 
 	h.e.Disconnect()
 
 	h.wantLog("protect.set", "core.start", "core.stop")
-	if st := h.e.Status(); st.Phase != model.PhaseIdle || st.CaptchaURL != "" {
+	if st := h.e.Status(); st.Phase != model.PhaseIdle {
 		t.Errorf("статус %+v", st)
 	}
 }
@@ -1190,7 +1255,7 @@ func (h *harness) fireStaleEvents() {
 	h.e.OnCoreState("connected", 3, 12, "")
 	h.e.OnCoreState("connecting", 0, 12, "")
 	h.e.OnCoreState("idle", 0, 0, "")
-	h.e.OnCaptcha(captchaURL, true)
+	h.e.OnCoreState("auth_required", 0, 12, "")
 	h.e.OnCoreState("error", 0, 12, "fatal: CALL_FULL")
 }
 
@@ -1200,7 +1265,7 @@ func TestStaleCoreEventsIgnored(t *testing.T) {
 		h := newHarness(t)
 		h.fireStaleEvents()
 		st := h.e.Status()
-		if st.Phase != model.PhaseIdle || st.Streams != 0 || st.CaptchaURL != "" || st.Code != "" {
+		if st.Phase != model.PhaseIdle || st.Streams != 0 || st.Code != "" {
 			t.Errorf("статус %+v", st)
 		}
 		if len(h.changeLog()) != 0 {
@@ -1225,7 +1290,7 @@ func TestStaleCoreEventsIgnored(t *testing.T) {
 		h.e.OnCoreState("error", 0, 12, "fatal: CALL_FULL")
 		h.waitPhase(model.PhaseBlocked)
 		h.fireStaleEvents()
-		if st := h.e.Status(); st.Phase != model.PhaseBlocked || st.CaptchaURL != "" {
+		if st := h.e.Status(); st.Phase != model.PhaseBlocked {
 			t.Errorf("статус %+v", st)
 		}
 	})
@@ -1240,7 +1305,7 @@ func TestStaleCoreEventsIgnored(t *testing.T) {
 		done := disconnectAsync(h.e)
 		h.waitCall("core.stop")
 		h.fireStaleEvents()
-		if st := h.e.Status(); st.Phase != model.PhaseConnected || st.CaptchaURL != "" {
+		if st := h.e.Status(); st.Phase != model.PhaseConnected {
 			t.Errorf("статус менялся во время отката: %+v", st)
 		}
 		release()
@@ -1248,7 +1313,7 @@ func TestStaleCoreEventsIgnored(t *testing.T) {
 		h.fireStaleEvents()
 
 		st := h.e.Status()
-		if st.Phase != model.PhaseIdle || st.Code != "" || st.CaptchaURL != "" {
+		if st.Phase != model.PhaseIdle || st.Code != "" {
 			t.Errorf("статус %+v", st)
 		}
 		h.wantFirewallOff()
@@ -1309,11 +1374,11 @@ func TestCommandsAndEventsStress(t *testing.T) {
 				case 1:
 					h.e.OnCoreState("connecting", 0, 12, "")
 				case 2:
-					h.e.OnCaptcha(captchaURL, true)
+					h.e.OnCoreState("auth_required", 0, 12, "")
 				case 3:
-					h.e.OnCaptcha("", false)
+					_ = h.e.SetVKSession(model.VKSession{Cookies: testCookies, UserAgent: testUA})
 				case 4:
-					h.e.OnCoreState("captcha", 0, 12, "")
+					_ = h.e.ClearVKSession()
 				case 5:
 					if r.IntN(40) == 0 {
 						h.e.OnCoreState("error", 0, 12, "fatal: CALL_FULL")
@@ -1329,7 +1394,7 @@ func TestCommandsAndEventsStress(t *testing.T) {
 			time.Sleep(time.Duration(i%5) * 100 * time.Microsecond)
 		}
 		h.e.Disconnect()
-		if st := h.e.Status(); st.Phase != model.PhaseIdle || st.CaptchaURL != "" {
+		if st := h.e.Status(); st.Phase != model.PhaseIdle {
 			t.Errorf("после Disconnect %d: %+v", i, st)
 			break
 		}
