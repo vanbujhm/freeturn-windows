@@ -14,8 +14,11 @@ func TestClassify(t *testing.T) {
 	}{
 		{"provider fatal: no streams: INVALID_JOIN_LINK", model.ErrInvalidCallLink},
 		{"provider fatal: no streams: CALL_FULL", model.ErrCallFull},
-		{"provider fatal: no streams: ANON_BLOCKED", model.ErrAnonBlocked},
-		{"provider fatal: no streams: FATAL_CAPTCHA_FAILED_NO_STREAMS", model.ErrCaptchaFailed},
+		{"VK_SESSION_REQUIRED", model.ErrVKLogin},
+		{"fatal: VK_SESSION_EXPIRED", model.ErrVKLogin},
+		{"VK_AUTH_CANCELLED", model.ErrVKLogin},
+		{"FATAL_CAPTCHA_FAILED_NO_STREAMS", model.ErrCore},
+		{"ANON_BLOCKED", model.ErrCore},
 		{"что-то другое", model.ErrCore},
 		{"", model.ErrCore},
 	}

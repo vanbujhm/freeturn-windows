@@ -8,7 +8,7 @@ import (
 	"github.com/vanbujhm/freeturn-windows/internal/model"
 )
 
-// Sink - приёмник событий ядра (состояние, журнал, капча).
+// Sink - приёмник событий ядра (состояние, журнал, вход в VK).
 type Sink = mobile.EventSink
 
 // Host управляет единственной сессией ядра. Состояние ядра глобально,
@@ -27,18 +27,32 @@ func New(stateDir string, sink Sink, protector mobile.Protector, debug bool) *Ho
 }
 
 // Start запускает ядро для профиля: UDP-релей слушает listen, WireGuard подключается к нему.
-// advancedCaptcha - общая настройка продвинутого решения капчи.
-func (h *Host) Start(p model.Profile, listen netip.AddrPort, advancedCaptcha bool) error {
-	cfg, err := h.config(p, listen, advancedCaptcha)
+func (h *Host) Start(p model.Profile, listen netip.AddrPort) error {
+	cfg, err := h.config(p, listen)
 	if err != nil {
 		return err
 	}
 	return mobile.Start(cfg)
 }
 
-func (h *Host) config(p model.Profile, listen netip.AddrPort, advancedCaptcha bool) (string, error) {
-	return BuildConfigJSON(p, listen, h.debug, advancedCaptcha)
+func (h *Host) config(p model.Profile, listen netip.AddrPort) (string, error) {
+	return BuildConfigJSON(p, listen, h.debug)
 }
+
+// SetVKSession передаёт ядру куки учётной записи VK и User-Agent окна входа. Ошибка разбора
+// не содержит самих куки.
+func (h *Host) SetVKSession(cookies, userAgent string) error {
+	return mobile.SetVKSession(cookies, userAgent)
+}
+
+// CancelVKAuth отменяет ожидание входа в VK.
+func (h *Host) CancelVKAuth() { mobile.CancelVKAuth() }
+
+// ClearVKSession стирает сохранённую сессию VK.
+func (h *Host) ClearVKSession() error { return mobile.ClearVKSession() }
+
+// HasVKSession сообщает, есть ли сохранённая сессия VK.
+func (h *Host) HasVKSession() bool { return mobile.HasVKSession() }
 
 // Stop останавливает ядро и ждёт освобождения ресурсов.
 func (h *Host) Stop() { mobile.Stop() }

@@ -114,7 +114,6 @@ func reportFailure(msg string) {
 // coreTarget - часть движка, которой нужны события ядра.
 type coreTarget interface {
 	OnCoreState(state string, streams, total int, errMsg string)
-	OnCaptcha(url string, manual bool)
 	MaskLog(s string) string
 }
 
@@ -131,9 +130,14 @@ func (s *coreSink) OnState(state string, streams, total int, errMsg string) {
 	s.target.OnCoreState(state, streams, total, errMsg)
 }
 
-func (s *coreSink) OnCaptcha(url string, manual bool) {
-	s.target.OnCaptcha(url, manual)
+// OnVKAuthRequired: фазу движку передаёт OnState (auth_required), здесь только журнал.
+func (s *coreSink) OnVKAuthRequired() {
+	s.log(mobile.LevelInfo, "ядро просит вход в VK")
 }
+
+// OnVKCookiesUpdated: ядро само пишет новые куки в vk_session.json. Строку куки нельзя
+// ни писать в журнал, ни отправлять окну.
+func (s *coreSink) OnVKCookiesUpdated(string) {}
 
 // OnLog: другого пути из ядра в журнал нет, поэтому маскировка здесь обязательна.
 func (s *coreSink) OnLog(level, msg string, _ int64) {

@@ -19,20 +19,13 @@ const testSecret = "секрет-из-профиля"
 
 // fakeTarget стоит на месте движка: запоминает события ядра и прячет testSecret.
 type fakeTarget struct {
-	states   []string
-	captchas []string
+	states []string
 }
 
 func (f *fakeTarget) OnCoreState(state string, streams, total int, errMsg string) {
 	f.states = append(f.states, state+"/"+errMsg)
 	if streams != 2 || total != 3 {
 		panic("потоки не дошли")
-	}
-}
-
-func (f *fakeTarget) OnCaptcha(url string, manual bool) {
-	if manual {
-		f.captchas = append(f.captchas, url)
 	}
 }
 
@@ -59,16 +52,18 @@ func (c *logCatcher) got() []string {
 
 func TestCoreSinkRoutesEvents(t *testing.T) {
 	target := &fakeTarget{}
-	s := &coreSink{target: target, log: (&logCatcher{}).write}
+	logs := &logCatcher{}
+	s := &coreSink{target: target, log: logs.write}
 
 	s.OnState("connected", 2, 3, "текст")
-	s.OnCaptcha("http://127.0.0.1:1/", true)
+	s.OnVKAuthRequired()
+	s.OnVKCookiesUpdated("remixsid=секрет")
 
 	if !slices.Equal(target.states, []string{"connected/текст"}) {
 		t.Errorf("состояния %v", target.states)
 	}
-	if !slices.Equal(target.captchas, []string{"http://127.0.0.1:1/"}) {
-		t.Errorf("капчи %v", target.captchas)
+	if got := logs.got(); !slices.Equal(got, []string{"info: ядро просит вход в VK"}) {
+		t.Errorf("журнал %q", got)
 	}
 }
 

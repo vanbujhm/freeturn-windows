@@ -19,10 +19,10 @@ func Classify(errMsg string) model.ErrorCode {
 		return model.ErrInvalidCallLink
 	case strings.Contains(errMsg, "CALL_FULL"):
 		return model.ErrCallFull
-	case strings.Contains(errMsg, "ANON_BLOCKED"):
-		return model.ErrAnonBlocked
-	case strings.Contains(errMsg, "FATAL_CAPTCHA_FAILED_NO_STREAMS"):
-		return model.ErrCaptchaFailed
+	case strings.Contains(errMsg, "VK_SESSION_REQUIRED"),
+		strings.Contains(errMsg, "VK_SESSION_EXPIRED"),
+		strings.Contains(errMsg, "VK_AUTH_CANCELLED"):
+		return model.ErrVKLogin
 	default:
 		return model.ErrCore
 	}
