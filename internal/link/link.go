@@ -80,7 +80,6 @@ func Parse(raw string) (model.Profile, error) {
 		CallLink:       values["vk"],
 		DNSMode:        values["dns"],
 		DNSServers:     splitList(values["dnss"]),
-		ManualCaptcha:  strings.EqualFold(values["mcap"], "true"),
 		WGConfig:       values["wg"],
 	}
 	if strings.TrimSpace(p.Name) == "" {

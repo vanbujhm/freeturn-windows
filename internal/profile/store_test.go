@@ -505,3 +505,38 @@ func TestStoreSaveReturnsStoredProfile(t *testing.T) {
 		t.Fatalf("пустой ID должен давать новый профиль: %v", err)
 	}
 }
+
+// Профиль, записанный до 5.0.0, несёт ManualCaptcha: он открывается, остальные поля целы.
+func TestOldProfileWithManualCaptcha(t *testing.T) {
+	path := storePath(t)
+	old := `[{"ID":"abc","Name":"Старый","Provider":"vk","Threads":4,"CallLink":"https://call.example.test/join/old","ManualCaptcha":true,"GeneratedClientID":true,"WGConfig":"x"}]`
+	enc, err := protect([]byte(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := mustOpen(t, path).Get("abc")
+	want := model.Profile{ID: "abc", Name: "Старый", Provider: "vk", Threads: 4,
+		CallLink: "https://call.example.test/join/old", GeneratedClientID: true, WGConfig: "x"}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v ok=%v, want %+v", got, ok, want)
+	}
+}
+
+// Настройки до 5.0.0 несут Options.AdvancedCaptcha: читаются без сброса.
+func TestOldSettingsWithAdvancedCaptcha(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old := `{"Options":{"KillSwitch":false,"AllowLAN":true,"AdvancedCaptcha":true},"Autostart":false,"ConnectOnLaunch":true,"LastProfileID":"abc"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Options.KillSwitch || !s.Options.AllowLAN || s.Autostart || !s.ConnectOnLaunch || s.LastProfileID != "abc" {
+		t.Fatalf("настройки не совпали: %+v", s)
+	}
+}

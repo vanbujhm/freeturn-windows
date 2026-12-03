@@ -10,7 +10,7 @@
 //
 // Файл подключения хранит ключи и лежит только во временной папке, не в репозитории:
 //
-//	{"link":"...","wgConfig":"...","callLink":"...","manualCaptcha":false,"options":{...}}
+//	{"link":"...","wgConfig":"...","callLink":"...","options":{...}}
 //
 // Содержимое файла и текст ссылки на экран не выводятся никогда.
 package main
@@ -40,11 +40,10 @@ var linkCategories = []error{link.ErrScheme, link.ErrPayload, link.ErrVersion, l
 
 // connectFile - содержимое файла подключения.
 type connectFile struct {
-	Link          string        `json:"link"`
-	WGConfig      string        `json:"wgConfig"`
-	CallLink      string        `json:"callLink"`
-	ManualCaptcha bool          `json:"manualCaptcha"`
-	Options       model.Options `json:"options"`
+	Link     string        `json:"link"`
+	WGConfig string        `json:"wgConfig"`
+	CallLink string        `json:"callLink"`
+	Options  model.Options `json:"options"`
 }
 
 // parseConnectFile собирает запрос: профиль из ссылки, поверх него непустые поля файла. Текст
@@ -63,9 +62,6 @@ func parseConnectFile(data []byte) (model.ConnectRequest, error) {
 	}
 	if f.CallLink != "" {
 		p.CallLink = f.CallLink
-	}
-	if f.ManualCaptcha {
-		p.ManualCaptcha = true
 	}
 	return model.ConnectRequest{Profile: p, Options: f.Options}, nil
 }

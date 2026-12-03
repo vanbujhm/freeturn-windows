@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -33,7 +34,7 @@ func TestParseFull(t *testing.T) {
 		"v": 1, "provider": "vk", "peer": "203.0.113.5:56000", "transport": "udp",
 		"obf": "quic", "key": "ZmFrZS1rZXk", "timing": 20, "n": 10, "spc": 4,
 		"cid": "0123456789abcdef", "vk": "https://example.test/call/FAKE",
-		"dns": "custom", "dnss": "1.1.1.1, ,8.8.8.8 ", "mcap": true, "name": "Тест",
+		"dns": "custom", "dnss": "1.1.1.1, ,8.8.8.8 ", "name": "Тест",
 		"wg": "[Interface]\nPrivateKey = ZmFrZQ==\n", "mtu": 1300,
 	})
 	p, err := Parse(raw)
@@ -45,7 +46,7 @@ func TestParseFull(t *testing.T) {
 		p.ObfTimingMs != 20 || p.Threads != 10 || p.StreamsPerCred != 4 || p.MTU != 1300 ||
 		p.ClientID != "0123456789abcdef" || p.CallLink != "https://example.test/call/FAKE" ||
 		p.DNSMode != "custom" || !slices.Equal(p.DNSServers, []string{"1.1.1.1", "8.8.8.8"}) ||
-		!p.ManualCaptcha || p.WGConfig != "[Interface]\nPrivateKey = ZmFrZQ==\n" {
+		p.WGConfig != "[Interface]\nPrivateKey = ZmFrZQ==\n" {
 		t.Fatalf("профиль не совпал: %+v", p)
 	}
 	if p.ID != "" || p.GeneratedClientID {
@@ -73,19 +74,20 @@ func TestParseNumbersAsStrings(t *testing.T) {
 	}
 }
 
-func TestParseMcapBoolAndString(t *testing.T) {
-	for _, v := range []any{true, "true", "TRUE"} {
-		p, err := Parse(encode(base(map[string]any{"mcap": v})))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !p.ManualCaptcha {
-			t.Fatalf("mcap=%v: ManualCaptcha false", v)
-		}
+// Старые ссылки несут mcap: поле игнорируется, профиль тот же, что без него.
+func TestParseIgnoresMcap(t *testing.T) {
+	want, err := Parse(encode(base(nil)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, err := Parse(encode(base(map[string]any{"mcap": false})))
-	if err != nil || p.ManualCaptcha {
-		t.Fatalf("mcap=false: %+v %v", p, err)
+	for _, v := range []any{true, "true", false} {
+		got, err := Parse(encode(base(map[string]any{"mcap": v})))
+		if err != nil {
+			t.Fatalf("mcap=%v: %v", v, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("mcap=%v: %+v, ожидалось %+v", v, got, want)
+		}
 	}
 }
 

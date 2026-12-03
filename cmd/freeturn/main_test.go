@@ -171,3 +171,15 @@ func (b *blockingService) Disconnect() error {
 	<-b.block
 	return nil
 }
+
+// Старый settings.json с Options.AdvancedCaptcha не считается сбросом настроек.
+func TestOldSettingsWithAdvancedCaptcha(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	old := `{"Options":{"KillSwitch":true,"AdvancedCaptcha":true},"ConnectOnLaunch":true}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, reset := loadSettings(path); reset || !s.ConnectOnLaunch || !s.Options.KillSwitch {
+		t.Fatalf("reset=%v %+v", reset, s)
+	}
+}

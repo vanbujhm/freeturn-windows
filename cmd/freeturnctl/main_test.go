@@ -52,10 +52,9 @@ func fileBytes(t *testing.T, f map[string]any) []byte {
 func TestParseConnectFileOverlays(t *testing.T) {
 	wg := "[Interface]\nPrivateKey = " + testKey(1) + "\n"
 	req, err := parseConnectFile(fileBytes(t, map[string]any{
-		"link":          baseLink(t),
-		"wgConfig":      wg,
-		"callLink":      "https://call.example.test/join/fromfile",
-		"manualCaptcha": true,
+		"link":     baseLink(t),
+		"wgConfig": wg,
+		"callLink": "https://call.example.test/join/fromfile",
 		"options": map[string]any{
 			"killSwitch": true,
 			"allowLAN":   true,
@@ -69,7 +68,7 @@ func TestParseConnectFileOverlays(t *testing.T) {
 	if p.Peer != "203.0.113.1:56000" || p.Provider != "vk" {
 		t.Errorf("поля ссылки потеряны: %+v", p)
 	}
-	if p.WGConfig != wg || p.CallLink != "https://call.example.test/join/fromfile" || !p.ManualCaptcha {
+	if p.WGConfig != wg || p.CallLink != "https://call.example.test/join/fromfile" {
 		t.Errorf("поля файла не наложены: %+v", p)
 	}
 	o := req.Options
@@ -237,5 +236,19 @@ func TestValidCommand(t *testing.T) {
 		if validCommand(cmd) {
 			t.Errorf("%v принята", cmd)
 		}
+	}
+}
+
+// Старый файл подключения с manualCaptcha читается, поле отбрасывается.
+func TestParseConnectFileIgnoresManualCaptcha(t *testing.T) {
+	req, err := parseConnectFile(fileBytes(t, map[string]any{
+		"link":          baseLink(t),
+		"manualCaptcha": true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Profile.Peer != "203.0.113.1:56000" {
+		t.Errorf("профиль %+v", req.Profile)
 	}
 }

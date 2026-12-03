@@ -22,7 +22,7 @@ type Profile struct {
 	ObfTimingMs, Threads, StreamsPerCred, MTU int
 	ClientID, CallLink, DNSMode               string
 	DNSServers                                []string
-	ManualCaptcha, GeneratedClientID          bool
+	GeneratedClientID                         bool
 	WGConfig                                  string
 }
 
@@ -88,9 +88,6 @@ type Options struct {
 	// Apps - программы только через туннель. Действуют и при выключенном раздельном
 	// туннелировании: блок программ от правил не зависит.
 	Apps []AppRule
-	// AdvancedCaptcha включает в ядре продвинутое решение капчи: ядро получает PoW из
-	// настоящей страницы капчи. Профиль с ручным вводом капчи его не использует.
-	AdvancedCaptcha bool
 }
 
 // ActiveApps возвращает пути программ, которые ограничиваются в подключении.
