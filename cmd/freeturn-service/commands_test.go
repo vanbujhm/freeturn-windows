@@ -42,6 +42,11 @@ type fakeTunnel struct {
 	hang        chan struct{} // не nil: Disconnect ждёт его закрытия
 	entered     chan struct{} // получает сигнал при входе в Disconnect
 
+	vkSessions []model.VKSession
+	vkErr      error
+	vkCancels  int
+	vkClears   int
+
 	probed           string
 	proxy            bool
 	probeDeadline    time.Time
@@ -66,6 +71,26 @@ func (f *fakeTunnel) Disconnect() {
 	if hang != nil {
 		<-hang
 	}
+}
+
+func (f *fakeTunnel) SetVKSession(v model.VKSession) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.vkSessions = append(f.vkSessions, v)
+	return f.vkErr
+}
+
+func (f *fakeTunnel) CancelVKAuth() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.vkCancels++
+}
+
+func (f *fakeTunnel) ClearVKSession() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.vkClears++
+	return f.vkErr
 }
 
 func (f *fakeTunnel) Status() model.Status { return model.Status{Phase: model.PhaseIdle} }
@@ -408,5 +433,27 @@ func TestCommandsQueries(t *testing.T) {
 	c.ClearQueries()
 	if page := c.Queries(0); len(page.Entries) != 0 || page.Last != 2 {
 		t.Fatalf("после очистки %+v", page)
+	}
+}
+
+func TestCommandsVKSession(t *testing.T) {
+	tun := &fakeTunnel{}
+	c := newCommands(tun, &stateLog{}, &logCatcher{})
+	want := model.VKSession{Cookies: "remixsid=abc", UserAgent: "ua"}
+	if err := c.SetVKSession(want); err != nil {
+		t.Fatal(err)
+	}
+	c.CancelVKAuth()
+	if err := c.ClearVKSession(); err != nil {
+		t.Fatal(err)
+	}
+	tun.mu.Lock()
+	if len(tun.vkSessions) != 1 || tun.vkSessions[0] != want || tun.vkCancels != 1 || tun.vkClears != 1 {
+		t.Fatalf("до движка дошло %+v, отмен %d, выходов %d", tun.vkSessions, tun.vkCancels, tun.vkClears)
+	}
+	tun.vkErr = errors.New("куки VK не подходят")
+	tun.mu.Unlock()
+	if err := c.SetVKSession(want); err == nil || err.Error() != "куки VK не подходят" {
+		t.Fatalf("got %v", err)
 	}
 }

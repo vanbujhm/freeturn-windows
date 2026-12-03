@@ -34,6 +34,12 @@ type Handler interface {
 	// Queries отдаёт записи журнала DNS-запросов с номером больше since.
 	Queries(since uint64) model.QueryPage
 	ClearQueries()
+	// SetVKSession принимает куки VK от окна. Работает без подключения.
+	SetVKSession(model.VKSession) error
+	// CancelVKAuth отменяет ожидание входа в VK.
+	CancelVKAuth()
+	// ClearVKSession забывает сессию VK. Работает без подключения.
+	ClearVKSession() error
 }
 
 // Server принимает клиентов на именованном канале.
@@ -259,6 +265,19 @@ func (c *srvClient) handle(req request) (response, bool) {
 		resp.Queries = &page
 	case methodClearQueries:
 		c.srv.h.ClearQueries()
+	case methodSetVKSession:
+		if req.VKSession == nil {
+			return resp, false
+		}
+		if err := c.srv.h.SetVKSession(*req.VKSession); err != nil {
+			resp.Err = err.Error()
+		}
+	case methodCancelVKAuth:
+		c.srv.h.CancelVKAuth()
+	case methodClearVKSession:
+		if err := c.srv.h.ClearVKSession(); err != nil {
+			resp.Err = err.Error()
+		}
 	default:
 		resp.Err = "неизвестная команда"
 	}

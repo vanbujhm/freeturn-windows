@@ -35,6 +35,9 @@ type tunnelControl interface {
 	Status() model.Status
 	Probe(ctx context.Context, value string) ([]model.ProbeHop, error)
 	ProxyActive() bool
+	SetVKSession(model.VKSession) error
+	CancelVKAuth()
+	ClearVKSession() error
 }
 
 // probeTimeout - срок команды Probe: разрешение домена занимает до 3 секунд.
@@ -170,4 +173,24 @@ func (c *commands) Probe(value string) ([]model.ProbeHop, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	return c.eng.Probe(ctx, value)
+}
+
+// Команды сессии VK работают без подключения. Куки не пишутся ни в журнал, ни в файл
+// состояния: они идут прямо в движок.
+func (c *commands) SetVKSession(v model.VKSession) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.eng.SetVKSession(v)
+}
+
+func (c *commands) CancelVKAuth() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.eng.CancelVKAuth()
+}
+
+func (c *commands) ClearVKSession() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.eng.ClearVKSession()
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,10 @@ type stub struct {
 	page           model.QueryPage
 	since          uint64
 	cleared        int
+	vkSessions     []model.VKSession
+	vkErr          error
+	vkCancels      int
+	vkClears       int
 }
 
 func (s *stub) Queries(since uint64) model.QueryPage {
@@ -51,6 +56,26 @@ func (s *stub) ClearQueries() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cleared++
+}
+
+func (s *stub) SetVKSession(v model.VKSession) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vkSessions = append(s.vkSessions, v)
+	return s.vkErr
+}
+
+func (s *stub) CancelVKAuth() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vkCancels++
+}
+
+func (s *stub) ClearVKSession() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vkClears++
+	return s.vkErr
 }
 
 func (s *stub) Probe(value string) ([]model.ProbeHop, error) {
@@ -784,5 +809,90 @@ func TestClearQueries(t *testing.T) {
 	defer h.mu.Unlock()
 	if h.cleared != 1 {
 		t.Fatalf("очищено %d раз", h.cleared)
+	}
+}
+
+func TestSetVKSessionReachesHandler(t *testing.T) {
+	h := &stub{}
+	_, path := startServer(t, h)
+	want := model.VKSession{Cookies: "remixsid=abc; p=1", UserAgent: "Mozilla/5.0 test"}
+	if err := dial(t, path, nil).SetVKSession(want); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.vkSessions) != 1 || h.vkSessions[0] != want {
+		t.Fatalf("обработчик получил %+v", h.vkSessions)
+	}
+}
+
+func TestSetVKSessionError(t *testing.T) {
+	h := &stub{vkErr: errors.New("куки VK не подходят")}
+	_, path := startServer(t, h)
+	err := dial(t, path, nil).SetVKSession(model.VKSession{Cookies: "x"})
+	if err == nil || err.Error() != "куки VK не подходят" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSetVKSessionWithoutBody(t *testing.T) {
+	h := &stub{}
+	_, path := startServer(t, h)
+	conn := rawDial(t, path)
+	if _, err := conn.Write([]byte(`{"type":"req","id":1,"method":"SetVKSession"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	expectDropped(t, conn)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.vkSessions) != 0 {
+		t.Fatalf("обработчик вызван: %+v", h.vkSessions)
+	}
+}
+
+func TestCancelAndClearVKSession(t *testing.T) {
+	h := &stub{}
+	_, path := startServer(t, h)
+	c := dial(t, path, nil)
+	if err := c.CancelVKAuth(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ClearVKSession(); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	if h.vkCancels != 1 || h.vkClears != 1 {
+		t.Fatalf("отмен %d, выходов %d", h.vkCancels, h.vkClears)
+	}
+	h.vkErr = errors.New("не записано")
+	h.mu.Unlock()
+	if err := c.ClearVKSession(); err == nil || err.Error() != "не записано" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Куки идут только от клиента к службе: в типах ответа и события для них нет поля.
+func TestServerMsgHasNoCookies(t *testing.T) {
+	vk := reflect.TypeOf(model.VKSession{})
+	var check func(path string, ty reflect.Type)
+	check = func(path string, ty reflect.Type) {
+		for ty.Kind() == reflect.Pointer || ty.Kind() == reflect.Slice {
+			ty = ty.Elem()
+		}
+		if ty == vk {
+			t.Errorf("%s содержит model.VKSession", path)
+			return
+		}
+		if ty.Kind() != reflect.Struct || ty.PkgPath() == "time" {
+			return
+		}
+		for i := 0; i < ty.NumField(); i++ {
+			f := ty.Field(i)
+			check(path+"."+f.Name, f.Type)
+		}
+	}
+	for _, v := range []any{response{}, eventMsg{}, serverMsg{}} {
+		ty := reflect.TypeOf(v)
+		check(ty.Name(), ty)
 	}
 }

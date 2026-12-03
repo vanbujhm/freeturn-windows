@@ -196,6 +196,24 @@ func (c *Client) ClearQueries() error {
 	return err
 }
 
+// SetVKSession передаёт службе куки VK. Ошибку службы возвращает текстом.
+func (c *Client) SetVKSession(v model.VKSession) error {
+	_, err := c.call(request{Method: methodSetVKSession, VKSession: &v})
+	return err
+}
+
+// CancelVKAuth просит службу отменить ожидание входа в VK.
+func (c *Client) CancelVKAuth() error {
+	_, err := c.call(request{Method: methodCancelVKAuth})
+	return err
+}
+
+// ClearVKSession просит службу забыть сессию VK.
+func (c *Client) ClearVKSession() error {
+	_, err := c.call(request{Method: methodClearVKSession})
+	return err
+}
+
 // ErrNotConnected: служба не может проверить маршрут, туннель не подключён.
 var ErrNotConnected = errors.New("ipc: туннель не подключён")
 

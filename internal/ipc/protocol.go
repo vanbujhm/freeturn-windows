@@ -42,6 +42,10 @@ const (
 	// очищает. Обе команды только читают и пишут память службы.
 	methodQueries      = "Queries"
 	methodClearQueries = "ClearQueries"
+	// Сессия VK: окно передаёт куки, отменяет ожидание входа или выходит из аккаунта.
+	methodSetVKSession   = "SetVKSession"
+	methodCancelVKAuth   = "CancelVKAuth"
+	methodClearVKSession = "ClearVKSession"
 )
 
 // notConnected - текст ошибки Probe без подключения, общий с движком.
@@ -82,6 +86,8 @@ type request struct {
 	Connect *model.ConnectRequest `json:"connect,omitempty"`
 	Probe   string                `json:"probe,omitempty"`
 	Since   uint64                `json:"since,omitempty"`
+	// VKSession несёт куки VK и идёт только от клиента.
+	VKSession *model.VKSession `json:"vkSession,omitempty"`
 }
 
 // response - ответ службы на запрос с тем же id.
