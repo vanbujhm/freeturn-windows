@@ -264,6 +264,8 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Убитое окно входа оставляет папку профиля; убираем до того, как стартует новое.
+	vklogin.CleanStale(dir)
 	// Повреждённый файл профилей не мешает запуску: Store остаётся читаемым и пустым,
 	// окно предложит ResetProfiles. Любая другая ошибка Open фатальна.
 	store, err := profile.Open(filepath.Join(dir, "profiles.dat"))

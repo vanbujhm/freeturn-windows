@@ -122,10 +122,12 @@ func PickCookies(login, vk, api []Cookie) string {
 	return strings.Join(parts, "; ")
 }
 
-// Коды COREWEBVIEW2_WEB_ERROR_STATUS, которые значат, что до сервера не достучаться:
-// от SERVER_UNREACHABLE до HOST_NAME_NOT_RESOLVED. Отмена навигации, ошибки сертификата и
-// UNKNOWN (его же WebView2 даёт на ответ HTTP 4xx/5xx) сюда не входят.
+// Коды COREWEBVIEW2_WEB_ERROR_STATUS. Сетевой сбой - от SERVER_UNREACHABLE до
+// HOST_NAME_NOT_RESOLVED. UNKNOWN WebView2 отдаёт и на отказ соединения (его может дать
+// блокировка WFP), и на ответ HTTP 4xx/5xx; для vk.ru показываем подсказку и в этом случае.
+// Отмена навигации (OPERATION_CANCELED, 14), ошибки сертификата и прочее сюда не входят.
 const (
+	webErrorUnknown             = 0
 	webErrorServerUnreachable   = 6
 	webErrorHostNameNotResolved = 13
 )
@@ -133,7 +135,11 @@ const (
 // netErrorPage решает, показать ли вместо страницы VK подсказку errorPageHTML: навигация
 // на vk.ru или его поддомен не удалась из-за сети.
 func netErrorPage(uri string, success bool, status int32) bool {
-	if success || status < webErrorServerUnreachable || status > webErrorHostNameNotResolved {
+	if success {
+		return false
+	}
+	network := status >= webErrorServerUnreachable && status <= webErrorHostNameNotResolved
+	if !network && status != webErrorUnknown {
 		return false
 	}
 	u, err := url.Parse(uri)

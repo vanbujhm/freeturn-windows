@@ -322,7 +322,7 @@ func (w *loginWindow) requestCookies() {
 }
 
 func (w *loginWindow) cookiesCompleted(hr uintptr, list *comObject) {
-	if hr == 0 && list != nil {
+	if int32(hr) == 0 && list != nil {
 		w.jars[w.step] = readCookies(list)
 	} else {
 		w.jars[w.step] = nil
@@ -358,7 +358,7 @@ func (w *loginWindow) requestUserAgent() {
 
 func (w *loginWindow) userAgentCompleted(hr uintptr, json *uint16) {
 	ua := ""
-	if hr == 0 && json != nil {
+	if int32(hr) == 0 && json != nil {
 		ua = scriptString(windows.UTF16PtrToString(json))
 	}
 	w.finish(ua)

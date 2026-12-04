@@ -140,9 +140,13 @@ func TestNetErrorPage(t *testing.T) {
 		{"https://vk.ru/", false, 6, true},         // сервер недоступен
 		{"https://login.vk.ru/x", false, 10, true}, // поддомен
 		{"https://VK.RU/", false, 13, true},
-		{"https://vk.ru/", true, 0, false},      // загрузилась
-		{"https://vk.ru/", false, 14, false},    // отменена
-		{"https://vk.ru/", false, 0, false},     // UNKNOWN, в том числе HTTP 4xx/5xx
+		{"https://vk.ru/", true, 0, false},   // загрузилась
+		{"https://vk.ru/", false, 14, false}, // отменена
+		{"https://vk.ru/", false, 0, true},   // UNKNOWN: отказ WFP или HTTP 4xx/5xx
+		{"https://login.vk.ru/", false, 0, true},
+		{"https://ok.ru/", false, 0, false},     // UNKNOWN не на VK
+		{"https://vk.ru/", false, 15, false},    // REDIRECT_FAILED
+		{"https://vk.ru/", false, 16, false},    // UNEXPECTED_ERROR
 		{"https://vk.ru/", false, 2, false},     // сертификат
 		{"https://ok.ru/", false, 13, false},    // не VK
 		{"https://notvk.ru/", false, 13, false}, // похожий хост
