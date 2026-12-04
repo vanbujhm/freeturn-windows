@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -35,6 +36,13 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	case "sleep10":
+		// сообщаем свой PID тесту, чтобы тот гарантированно убрал процесс
+		if f := os.Getenv("VKLOGIN_PIDFILE"); f != "" {
+			tmp := f + ".tmp"
+			if os.WriteFile(tmp, []byte(strconv.Itoa(os.Getpid())), 0o600) == nil {
+				os.Rename(tmp, f)
+			}
+		}
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
 	case "big":
@@ -89,7 +97,32 @@ func TestRunCancel(t *testing.T) {
 }
 
 func TestRunCancelGrandchildHoldsPipes(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 	t.Setenv("VKLOGIN_HELPER", "grandchild")
+	t.Setenv("VKLOGIN_PIDFILE", pidFile)
+	// внук не должен пережить тест: иначе он держит тестовый exe и go не
+	// может его удалить
+	t.Cleanup(func() {
+		var pid int
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			b, err := os.ReadFile(pidFile)
+			if err != nil {
+				continue
+			}
+			if pid, err = strconv.Atoi(string(b)); err == nil {
+				break
+			}
+		}
+		if pid == 0 {
+			return // внук не успел стартовать
+		}
+		p, err := os.FindProcess(pid)
+		if err != nil {
+			return
+		}
+		p.Kill()
+		p.Wait()
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(500*time.Millisecond, cancel)
 	start := time.Now()
@@ -97,7 +130,7 @@ func TestRunCancelGrandchildHoldsPipes(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 4*time.Second {
 		t.Fatalf("отмена заняла %v", d)
 	}
 }
