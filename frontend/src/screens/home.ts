@@ -17,7 +17,13 @@ export function createHome(goto: Goto): Screen {
   let pendingTimer = 0;
   // Каждое нажатие получает свой номер: release прежнего нажатия не трогает таймер нового.
   let pendingToken = 0;
-  let view: StatusView = describeStatus(state.status);
+  let view: StatusView = currentView();
+
+  // Пока открыто окно входа в VK, фаза ещё idle: показывается вход, а кнопка ждёт.
+  function currentView(): StatusView {
+    if (state.vkLogin && state.status.Phase === "idle") return { ...S.phases.vk_login, button: "disabled" };
+    return describeStatus(state.status);
+  }
 
   const updateText = h("span", { class: "grow" });
   const updateBtn = h("button", { class: "btn small primary", type: "button", text: S.home.updateOpen });
@@ -65,12 +71,12 @@ export function createHome(goto: Goto): Screen {
     h("div", { class: "stat" }, h("span", { class: "label", text: S.home.streams }), streamsValue),
   );
 
-  const captchaBtn = h("button", {
+  const vkBtn = h("button", {
     class: "btn secondary",
     type: "button",
     hidden: true,
-    text: S.home.openCaptcha,
-    onclick: () => void API.OpenCaptchaInBrowser().catch(fail),
+    text: S.home.openVKLogin,
+    onclick: () => void API.VKLogin().catch(fail),
   });
   const diagBtn = h("button", {
     class: "btn secondary",
@@ -89,7 +95,7 @@ export function createHome(goto: Goto): Screen {
     emptyBox,
     h("div", { class: "hero" }, power, title, detail, hint),
     stats,
-    h("div", { class: "actions" }, captchaBtn, diagBtn),
+    h("div", { class: "actions" }, vkBtn, diagBtn),
     warnings,
   );
 
@@ -169,7 +175,7 @@ export function createHome(goto: Goto): Screen {
       window.clearTimeout(pendingTimer);
       pending = false;
     }
-    view = describeStatus(s);
+    view = currentView();
     title.textContent = view.title;
     detail.textContent = view.detail;
     hint.hidden = s.Phase !== "blocked";
@@ -180,7 +186,7 @@ export function createHome(goto: Goto): Screen {
     txValue.textContent = formatRate(s.TxRate ?? 0);
     streamsValue.textContent = S.home.streamsOf(s.Streams ?? 0, s.Total ?? 0);
 
-    captchaBtn.hidden = s.Phase !== "captcha";
+    vkBtn.hidden = s.Phase !== "vk_login";
     const failed = (s.Phase === "error" && s.Code !== "service_down") || s.Phase === "blocked";
     diagBtn.hidden = !failed;
 

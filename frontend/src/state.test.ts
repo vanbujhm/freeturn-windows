@@ -27,7 +27,7 @@ describe("describeStatus", () => {
   test.each([
     ["idle", "connect"],
     ["connecting", "disconnect"],
-    ["captcha", "disconnect"],
+    ["vk_login", "disconnect"],
     ["connected", "disconnect"],
     ["reconnecting", "disconnect"],
     ["error", "connect"],
@@ -36,6 +36,28 @@ describe("describeStatus", () => {
     const v = describeStatus(st({ Phase: phase }));
     expect(v.button).toBe(button);
     expect(v.title).not.toBe("");
+  });
+
+  test("фаза vk_login просит войти в окне", () => {
+    const v = describeStatus(st({ Phase: "vk_login" }));
+    expect(v.title).toBe("Нужен вход в VK");
+    expect(v.detail).toBe("Войдите в VK в открывшемся окне");
+    expect(v.button).toBe("disconnect");
+  });
+
+  test("ошибка vk_login объясняет, что делать", () => {
+    const v = describeStatus(st({ Phase: "error", Code: "vk_login" }));
+    expect(v.detail).toBe("Нужен вход в VK. Отключитесь, войдите в VK в настройках и подключитесь снова.");
+    expect(v.button).toBe("connect");
+  });
+
+  test.each([
+    ["vk_login_cancelled", "Без входа в VK подключиться нельзя"],
+    ["webview2_missing", "Для входа в VK нужен WebView2 Runtime"],
+    ["vk_login_failed", "Окно входа в VK не открылось, подробности в журнале"],
+    ["vk_busy", "Сначала отключитесь"],
+  ])("код API %s имеет текст", (code, text) => {
+    expect(describeApiError({ code, message: "", fields: [] })).toBe(text);
   });
 
   test("блокировка без кода объясняет, что делать", () => {
@@ -201,6 +223,7 @@ describe("withFlag", () => {
     const next = withFlag(base, flag, value);
     expect(read(next)).toBe(value);
     expect(next.Options.Rules).toEqual([1]);
+    expect(Object.keys(next.Options).some((k) => k.startsWith("Advanced"))).toBe(false);
     expect(next.X).toBe("keep");
     // Исходные настройки не изменены.
     expect(base.Options.KillSwitch).toBe(false);

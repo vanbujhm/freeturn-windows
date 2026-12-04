@@ -30,7 +30,7 @@ const kindCodes = codes(profile, /^\s*Rule\w+\s+RuleKind\s*=\s*"(\w+)"/gm);
 describe("в Go найдено то, что ожидается", () => {
   // Если разбор перестанет находить коды, остальные проверки стали бы пустыми.
   test.each([
-    ["ErrorCode", errorCodes, 12],
+    ["ErrorCode", errorCodes, 11],
     ["WarningCode", warningCodes, 5],
     ["Phase", phaseCodes, 7],
     ["коды API", apiCodes, 15],

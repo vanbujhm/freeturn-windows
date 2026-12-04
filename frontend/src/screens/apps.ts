@@ -128,7 +128,7 @@ export function createApps(ctl: SaveControl): { el: HTMLElement; render(): void 
   function render(): void {
     const disabled = !state.settings || ctl.busy();
     addBtn.disabled = disabled;
-    notice.hidden = !["connecting", "captcha", "connected", "reconnecting"].includes(state.status.Phase);
+    notice.hidden = !["connecting", "vk_login", "connected", "reconnecting"].includes(state.status.Phase);
     const change = pending;
     const apps = change ? current().map((a) => (same(a, change.app) ? { ...a, ...change.patch } : a)) : current();
     if (apps.length === 0) {

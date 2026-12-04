@@ -276,7 +276,7 @@ export function createRules(): Screen & { prefill(value: string): void } {
     modeWarn.hidden = !(view.on && view.mode === "only" && s?.Options.KillSwitch);
 
     apps.render();
-    const live = ["connecting", "captcha", "connected", "reconnecting"].includes(state.status.Phase);
+    const live = ["connecting", "vk_login", "connected", "reconnecting"].includes(state.status.Phase);
     notice.hidden = !live;
     const saved = s?.Options.Rules ?? [];
     const change = pending;

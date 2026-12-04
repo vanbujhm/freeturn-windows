@@ -19,7 +19,7 @@ export interface Status {
   RxRate?: number;
   TxTotal?: number;
   RxTotal?: number;
-  CaptchaURL?: string;
+  VKSession?: boolean;
   ProfileID?: string;
   Warnings?: Warning[] | null;
   AwaitingProfile?: boolean;
@@ -71,7 +71,7 @@ export function describeStatus(s: Status): StatusView {
     case "idle":
       return { ...phase, button: "connect" };
     case "connecting":
-    case "captcha":
+    case "vk_login":
     case "connected":
     case "reconnecting":
       return { ...phase, button: "disconnect" };
@@ -158,12 +158,12 @@ export function formatRate(bytesPerSecond: number): string {
   return formatBytes(bytesPerSecond) + S.units.perSecond;
 }
 
-export type SettingsFlag = "KillSwitch" | "AllowLAN" | "AdvancedCaptcha" | "Autostart" | "ConnectOnLaunch";
+export type SettingsFlag = "KillSwitch" | "AllowLAN" | "Autostart" | "ConnectOnLaunch";
 
 interface FlagSettings {
   Autostart: boolean;
   ConnectOnLaunch: boolean;
-  Options: { KillSwitch: boolean; AllowLAN: boolean; AdvancedCaptcha?: boolean };
+  Options: { KillSwitch: boolean; AllowLAN: boolean };
 }
 
 // withFlag возвращает копию настроек, где один переключатель имеет новое значение.
@@ -177,7 +177,6 @@ export function withFlag<T extends FlagSettings>(cur: T, flag: SettingsFlag, val
       ...cur.Options,
       KillSwitch: flag === "KillSwitch" ? value : cur.Options.KillSwitch,
       AllowLAN: flag === "AllowLAN" ? value : cur.Options.AllowLAN,
-      AdvancedCaptcha: flag === "AdvancedCaptcha" ? value : !!cur.Options.AdvancedCaptcha,
     },
   };
 }

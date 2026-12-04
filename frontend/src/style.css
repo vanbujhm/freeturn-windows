@@ -490,7 +490,7 @@ textarea.input {
 }
 
 .power[data-phase="connecting"],
-.power[data-phase="captcha"],
+.power[data-phase="vk_login"],
 .power[data-phase="reconnecting"] {
   --tone: var(--warn);
   animation: pulse 1.8s ease-in-out infinite;

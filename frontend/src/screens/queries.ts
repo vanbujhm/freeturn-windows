@@ -121,7 +121,7 @@ export function createQueries(o: { addRule(name: string): void }): Screen {
   function emptyText(): string {
     if (rows.length > 0) return S.queries.nothingFound;
     if (active) return S.queries.empty;
-    const live = ["connecting", "captcha", "connected", "reconnecting"].includes(state.status.Phase);
+    const live = ["connecting", "vk_login", "connected", "reconnecting"].includes(state.status.Phase);
     return live ? S.queries.noProxy : S.queries.idle;
   }
 

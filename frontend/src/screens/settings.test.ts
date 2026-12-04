@@ -7,8 +7,12 @@ const saveSettings = vi.fn(async (s: unknown) => {
   saved.push(s);
 });
 
+const vkLogin = vi.fn(async () => {});
+const vkLogout = vi.fn(async () => {});
+
 vi.mock("../api", () => ({
-  API: { SaveSettings: (s: unknown) => saveSettings(s) },
+  API: { SaveSettings: (s: unknown) => saveSettings(s), VKLogin: () => vkLogin(), VKLogout: () => vkLogout() },
+  loadStatus: async () => {},
   fail: vi.fn(),
   // Служба возвращает то, что записали.
   loadSettings: async () => {
@@ -19,7 +23,6 @@ vi.mock("../api", () => ({
 }));
 
 import { notify, state } from "../store";
-import * as S from "../strings";
 import { createSettings } from "./settings";
 
 const initial = () =>
@@ -94,24 +97,35 @@ describe("экран настроек", () => {
   });
 });
 
-describe("продвинутая капча", () => {
-  test("переключатель сохраняет Options.AdvancedCaptcha и не трогает остальное", async () => {
+describe("аккаунт VK", () => {
+  const text = (el: HTMLElement) => el.querySelector("#vk-account")!.textContent ?? "";
+  const btn = (el: HTMLElement, label: string) =>
+    [...el.querySelectorAll<HTMLButtonElement>("#vk-account button")].find((b) => b.textContent === label)!;
+
+  test("вход выполнен, фаза idle: кнопка выхода активна", () => {
+    state.status = { Phase: "idle", VKSession: true };
     const el = mount();
-    const input = el.querySelector<HTMLInputElement>("#set-AdvancedCaptcha")!;
-    expect(input.checked).toBe(false);
-    input.click();
-    await vi.waitFor(() => expect(saveSettings).toHaveBeenCalled());
-    const opts = (saved.at(-1) as { Options: { AdvancedCaptcha: boolean; KillSwitch: boolean; Rules: unknown[] } }).Options;
-    expect(opts.AdvancedCaptcha).toBe(true);
-    expect(opts.KillSwitch).toBe(false);
-    expect(opts.Rules).toHaveLength(1);
-    await vi.waitFor(() => expect(el.querySelector<HTMLInputElement>("#set-AdvancedCaptcha")!.checked).toBe(true));
+    expect(text(el)).toContain("Вход выполнен");
+    expect(btn(el, "Выйти из VK").disabled).toBe(false);
   });
 
-  test("подсказка говорит про ручной ввод капчи", () => {
+  test("вход выполнен, фаза connected: кнопка выхода неактивна", () => {
+    state.status = { Phase: "connected", VKSession: true };
     const el = mount();
-    const row = el.querySelector("label[for=set-AdvancedCaptcha]")!;
-    expect(row.textContent).toContain(S.settings.advancedCaptcha);
-    expect(row.textContent).toContain(S.settings.advancedCaptchaHint);
+    expect(btn(el, "Выйти из VK").disabled).toBe(true);
+  });
+
+  test("входа нет: «Вход не выполнен» и «Войти в VK»", async () => {
+    state.status = { Phase: "idle", VKSession: false };
+    const el = mount();
+    expect(text(el)).toContain("Вход не выполнен");
+    btn(el, "Войти в VK").click();
+    await vi.waitFor(() => expect(vkLogin).toHaveBeenCalledTimes(1));
+  });
+
+  test("переключателя продвинутой капчи нет", () => {
+    const el = mount();
+    expect(el.querySelector("[id^=set-Advanced]")).toBeNull();
+    expect(el.textContent).not.toMatch(/капч/i);
   });
 });

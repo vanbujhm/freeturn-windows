@@ -84,6 +84,10 @@ function subscribeEvents(): void {
   // Одно значение Go приходит в e.data как есть, массивом только несколько (event_manager.go).
   Events.On("status", (e) => setStatusFromEvent(e.data as Status));
   Events.On("service-down", () => setStatusFromEvent({ Phase: "error", Code: "service_down" }));
+  Events.On("vkLogin", (e) => {
+    state.vkLogin = e.data === true;
+    notify("status");
+  });
   Events.On("log", (e) => pushLog(String(e.data ?? "")));
   Events.On("import", (e) => showImport(e.data as ImportPreview));
   Events.On("update", (e) => setUpdate(e.data as UpdateInfo | null));

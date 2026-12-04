@@ -20,6 +20,8 @@ export interface AppState {
   corrupt: boolean;
   settingsReset: boolean;
   update: UpdateInfo | null;
+  // vkLogin: окно входа в VK открыто (событие vkLogin во время подготовки к подключению).
+  vkLogin: boolean;
   // import это превью ссылки, пришедшей при запуске или от второго экземпляра.
   import: ImportPreview | null;
   logs: string[];
@@ -35,6 +37,7 @@ export const state: AppState = {
   corrupt: false,
   settingsReset: false,
   update: null,
+  vkLogin: false,
   import: null,
   logs: [],
   logTotal: 0,

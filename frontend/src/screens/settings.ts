@@ -1,5 +1,5 @@
 // Настройки: переключатели. Каждое нажатие сразу сохраняется.
-import { API, fail, loadSettings } from "../api";
+import { API, fail, loadSettings, loadStatus } from "../api";
 import { h } from "../dom";
 import { type SettingsFlag, splitView, withFlag } from "../state";
 import { type Screen, state, subscribe } from "../store";
@@ -16,7 +16,6 @@ interface Toggle {
 const TOGGLES: Toggle[] = [
   { flag: "KillSwitch", title: S.settings.killSwitch, hint: S.settings.killSwitchHint },
   { flag: "AllowLAN", title: S.settings.allowLAN, hint: S.settings.allowLANHint },
-  { flag: "AdvancedCaptcha", title: S.settings.advancedCaptcha, hint: S.settings.advancedCaptchaHint },
   { flag: "Autostart", title: S.settings.autostart, hint: S.settings.autostartHint },
   { flag: "ConnectOnLaunch", title: S.settings.connectOnLaunch, hint: S.settings.connectOnLaunchHint },
 ];
@@ -46,18 +45,33 @@ export function createSettings(): Screen {
     );
   });
 
+  const vkState = h("span", { class: "muted small-text" });
+  const vkLogin = h("button", { class: "btn secondary", type: "button", text: S.settings.vkLogin });
+  const vkLogout = h("button", { class: "btn secondary", type: "button", text: S.settings.vkLogout });
+  vkLogin.addEventListener("click", () => void vkCall(() => API.VKLogin()));
+  vkLogout.addEventListener("click", () => void vkCall(() => API.VKLogout()));
+  const vkRow = h(
+    "div",
+    { class: "card row between", id: "vk-account" },
+    h("div", { class: "stack tight" }, h("strong", { text: S.settings.vkAccount }), vkState),
+    vkLogin,
+    vkLogout,
+  );
+
   const el = h(
     "section",
     { class: "screen" },
     h("h2", { class: "screen-title", text: S.settings.title }),
     resetBanner,
     ...rows,
+    vkRow,
     notice,
   );
 
   // Пока одна запись идёт, переключатели недоступны: второе нажатие не может собрать
   // настройки из устаревших значений и вернуть первое.
   let busy = false;
+  let vkBusy = false;
 
   async function change(flag: Flag, input: HTMLInputElement): Promise<void> {
     // Значение читается до render(): render выставляет переключатели из старых настроек
@@ -86,12 +100,28 @@ export function createSettings(): Screen {
     }
   }
 
+  async function vkCall(call: () => Promise<void>): Promise<void> {
+    vkBusy = true;
+    render();
+    try {
+      await call();
+    } catch (e) {
+      fail(e);
+    }
+    try {
+      await loadStatus();
+    } catch {
+      // Состояние обновит следующее событие.
+    }
+    vkBusy = false;
+    render();
+  }
+
   function render(): void {
     const s = state.settings;
     if (s) {
       inputs.get("KillSwitch")!.checked = s.Options.KillSwitch;
       inputs.get("AllowLAN")!.checked = s.Options.AllowLAN;
-      inputs.get("AdvancedCaptcha")!.checked = !!s.Options.AdvancedCaptcha;
       inputs.get("Autostart")!.checked = s.Autostart;
       inputs.get("ConnectOnLaunch")!.checked = s.ConnectOnLaunch;
     }
@@ -99,7 +129,14 @@ export function createSettings(): Screen {
     killSwitchOff.hidden = !(s?.Options.KillSwitch && split.on && split.mode === "only");
     for (const input of inputs.values()) input.disabled = !s || busy;
     resetBanner.hidden = !state.settingsReset;
-    notice.hidden = !["connecting", "captcha", "connected", "reconnecting"].includes(state.status.Phase);
+    const live = ["connecting", "vk_login", "connected", "reconnecting"].includes(state.status.Phase);
+    notice.hidden = !live;
+    const signedIn = !!state.status.VKSession;
+    vkState.textContent = signedIn ? S.settings.vkSignedIn : S.settings.vkSignedOut;
+    vkLogin.hidden = signedIn;
+    vkLogout.hidden = !signedIn;
+    vkLogin.disabled = live || vkBusy;
+    vkLogout.disabled = live || vkBusy;
   }
 
   subscribe("settings", render);
