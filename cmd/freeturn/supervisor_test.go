@@ -329,3 +329,44 @@ func TestSupervisorQueries(t *testing.T) {
 		t.Fatalf("служба получила since %v, очисток %d", c.since, c.cleared)
 	}
 }
+
+// Команды сессии VK без канала отвечают как Disconnect, с каналом уходят службе.
+func TestSupervisorVKSession(t *testing.T) {
+	fastRetry(t)
+	sc := &script{}
+	r := newRecorder()
+	s := newSupervisor(sc.dial, r.onEvent, r.onDown, r.onUp)
+	want := s.Disconnect()
+	if !errors.Is(want, errNoService) {
+		t.Fatalf("Disconnect без канала: %v", want)
+	}
+	for name, call := range map[string]func() error{
+		"SetVKSession":   func() error { return s.SetVKSession(model.VKSession{Cookies: "c"}) },
+		"CancelVKAuth":   s.CancelVKAuth,
+		"ClearVKSession": s.ClearVKSession,
+	} {
+		if err := call(); !errors.Is(err, errNoService) {
+			t.Fatalf("%s без канала: %v", name, err)
+		}
+	}
+
+	c := newFakeConn(model.Status{})
+	sc.add(c)
+	s.Start()
+	defer s.Stop()
+	r.waitLog(t, 1)
+	if err := s.SetVKSession(model.VKSession{Cookies: "c", UserAgent: "ua"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CancelVKAuth(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearVKSession(); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Equal(c.calls, []string{"set", "cancel", "clear"}) || c.vkSessions[0] != (model.VKSession{Cookies: "c", UserAgent: "ua"}) {
+		t.Fatalf("служба получила %v, %+v", c.calls, c.vkSessions)
+	}
+}

@@ -186,13 +186,23 @@ func run(args []string) error {
 	updateCtx, stopUpdates := context.WithCancel(context.Background())
 	defer stopUpdates()
 	api := new(API)
-	// События уходят только главному окну: окно капчи показывает чужие скрипты, а
-	// app.Event.Emit рассылает событие всем окнам (см. isolation.go).
+	// События уходят только главному окну: app.Event.Emit рассылает событие всем окнам, а
+	// другое окно Wails могло бы показывать чужие скрипты (см. isolation.go).
 	emit := newMainEmitter(func(ev *application.CustomEvent) {
 		if win != nil {
 			win.DispatchWailsEvent(ev)
 		}
 	})
+	// Окно входа в VK - этот же exe с флагом vklogin.Flag. Общее у подключения, настроек и
+	// запасного пути: окно одно.
+	login := newVKLogin(func(ctx context.Context) (vklogin.Result, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return vklogin.Result{}, err
+		}
+		return vklogin.Run(ctx, exe)
+	})
+	watcher := &vkLoginWatcher{login: login, logf: func(line string) { emit(eventLog, line) }}
 	showWindow := func() {
 		win.Show()
 		win.UnMinimise()
@@ -207,8 +217,8 @@ func run(args []string) error {
 		MarshalError: marshalError,
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
-			// Вызовы Wails принимаются только от главного окна: окно капчи показывает чужие
-			// скрипты (см. isolation.go).
+			// Вызовы Wails принимаются только от главного окна: другое окно могло бы показывать
+			// чужие скрипты (см. isolation.go).
 			Middleware: runtimeGuard,
 		},
 		Windows: application.WindowsOptions{
@@ -243,6 +253,7 @@ func run(args []string) error {
 		},
 		OnShutdown: func() {
 			stopUpdates()
+			login.Stop() // процесс окна входа не переживает программу
 			if sup != nil {
 				sup.Stop()
 			}
@@ -293,6 +304,7 @@ func run(args []string) error {
 				if ev.Status != nil {
 					emit(eventStatus, *ev.Status)
 					tr.SetPhase(ev.Status.Phase)
+					watcher.Update(*ev.Status)
 				}
 			case ipc.KindLog:
 				emit(eventLog, ev.Log)
@@ -301,15 +313,18 @@ func run(args []string) error {
 		func() {
 			emit(eventServiceDown)
 			tr.SetDown()
+			watcher.Update(model.Status{})
 		},
 		func(st model.Status, first bool) {
 			tr.SetPhase(st.Phase)
+			watcher.Update(st)
 			api.onServiceUp(st, first)
 			if first && trayMode && st.Phase == model.PhaseBlocked {
 				showWindow()
 			}
 		},
 	)
+	watcher.svc = sup
 
 	api.init(apiDeps{
 		Service:       sup,
@@ -333,6 +348,7 @@ func run(args []string) error {
 			}
 			return d.PromptForSingleSelection()
 		},
+		VKLogin: login,
 	})
 
 	win = app.Window.NewWithOptions(application.WebviewWindowOptions{

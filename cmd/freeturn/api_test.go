@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/vanbujhm/freeturn-windows/internal/model"
 	"github.com/vanbujhm/freeturn-windows/internal/profile"
 	"github.com/vanbujhm/freeturn-windows/internal/split"
+	"github.com/vanbujhm/freeturn-windows/internal/vklogin"
 )
 
 // Ключи в тестах только сгенерированные: base64 от 32 одинаковых байт.
@@ -49,6 +51,43 @@ type fakeService struct {
 	queriesErr  error
 	since       []uint64
 	cleared     int
+	// Сессия VK: переданные куки, ответы и общий порядок вызовов (calls).
+	vkSessions []model.VKSession
+	setVKErr   error
+	vkCancels  int
+	vkClears   int
+	calls      []string
+}
+
+// note записывает вызов в общий порядок.
+func (f *fakeService) note(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeService) SetVKSession(v model.VKSession) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "set")
+	f.vkSessions = append(f.vkSessions, v)
+	return f.setVKErr
+}
+
+func (f *fakeService) CancelVKAuth() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "cancel")
+	f.vkCancels++
+	return nil
+}
+
+func (f *fakeService) ClearVKSession() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "clear")
+	f.vkClears++
+	return nil
 }
 
 func (f *fakeService) Queries(since uint64) (model.QueryPage, error) {
@@ -75,6 +114,7 @@ func (f *fakeService) Probe(value string) ([]model.ProbeHop, error) {
 func (f *fakeService) Connect(r model.ConnectRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, "connect")
 	f.connects = append(f.connects, r)
 	return f.connectErr
 }
@@ -121,6 +161,10 @@ type testEnv struct {
 	pickPath string
 	pickErr  error
 	picked   [][3]string
+	// loginResult и loginErr - ответ окна входа в VK, logins - число запусков окна.
+	loginResult vklogin.Result
+	loginErr    error
+	logins      int
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -131,7 +175,8 @@ func newEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	env := &testEnv{
-		svc: &fakeService{}, store: store, dir: dir,
+		// Сессия VK по умолчанию есть: окно входа открывают только тесты входа.
+		svc: &fakeService{status: model.Status{VKSession: true}}, store: store, dir: dir,
 		now:      time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC),
 		events:   new([]emitted),
 		autostar: new([]bool),
@@ -151,6 +196,14 @@ func newEnv(t *testing.T) *testEnv {
 			env.picked = append(env.picked, [3]string{title, filterName, pattern})
 			return env.pickPath, env.pickErr
 		},
+		// Окно входа в VK без процесса: ответ задаёт тест.
+		VKLogin: newVKLogin(func(context.Context) (vklogin.Result, error) {
+			env.svc.note("run")
+			env.svc.mu.Lock()
+			env.logins++
+			env.svc.mu.Unlock()
+			return env.loginResult, env.loginErr
+		}),
 	})
 	return env
 }
@@ -1276,5 +1329,208 @@ func TestDiagnosticsWithoutQueries(t *testing.T) {
 	}
 	if len(e.svc.since) != 0 {
 		t.Fatal("диагностика спросила журнал запросов")
+	}
+}
+
+// Куки в тестах только выдуманные.
+const testCookies = "remixsid=FAKE-COOKIE-VALUE; remixnsid=FAKE-NSID"
+
+// vkEnv - окружение с полным профилем vk и службой без сессии VK.
+func vkEnv(t *testing.T) (*testEnv, ProfileView) {
+	t.Helper()
+	e := newEnv(t)
+	v := e.importProfile(t, nil)
+	e.complete(t, v.ID)
+	e.svc.status = model.Status{Phase: model.PhaseIdle}
+	e.svc.calls = nil
+	e.loginResult = vklogin.Result{Cookies: testCookies, UserAgent: "FakeAgent/1.0"}
+	return e, v
+}
+
+func (e *testEnv) calls() []string {
+	e.svc.mu.Lock()
+	defer e.svc.mu.Unlock()
+	return slices.Clone(e.svc.calls)
+}
+
+func TestConnectLogsInFirst(t *testing.T) {
+	e, v := vkEnv(t)
+	if err := e.api.Connect(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.calls(); !slices.Equal(got, []string{"run", "set", "connect"}) {
+		t.Fatalf("порядок вызовов %v", got)
+	}
+	want := model.VKSession{Cookies: testCookies, UserAgent: "FakeAgent/1.0"}
+	if len(e.svc.vkSessions) != 1 || e.svc.vkSessions[0] != want {
+		t.Fatalf("служба получила сессию %+v", e.svc.vkSessions)
+	}
+}
+
+func TestConnectNoLoginNoConnect(t *testing.T) {
+	e, v := vkEnv(t)
+	e.loginErr = vklogin.ErrCancelled
+	err := e.api.Connect(v.ID)
+	if apiCode(t, err) != codeVKLoginCancelled || err.Error() != "Без входа в VK подключиться нельзя" {
+		t.Fatalf("ошибка %v", err)
+	}
+	if e.svc.connectCount() != 0 || len(e.svc.vkSessions) != 0 {
+		t.Fatalf("без входа служба получила вызовы %v", e.calls())
+	}
+}
+
+func TestConnectWebView2Missing(t *testing.T) {
+	e, v := vkEnv(t)
+	e.loginErr = vklogin.ErrWebView2Missing
+	err := e.api.Connect(v.ID)
+	if apiCode(t, err) != codeWebView2Missing || err.Error() != "Для входа в VK нужен WebView2 Runtime" {
+		t.Fatalf("ошибка %v", err)
+	}
+	if e.svc.connectCount() != 0 {
+		t.Fatal("Connect отправлен без входа")
+	}
+}
+
+// Сбой окна (не запустилось, мусор в выводе): постоянный текст, подробности вывода в журнал
+// окна не попадают.
+func TestConnectLoginFailed(t *testing.T) {
+	e, v := vkEnv(t)
+	e.loginErr = errors.New("окно входа в VK: подробность-вывода")
+	err := e.api.Connect(v.ID)
+	if apiCode(t, err) != codeVKLoginFailed || err.Error() != "Окно входа в VK не открылось, подробности в журнале" {
+		t.Fatalf("ошибка %v", err)
+	}
+	if e.svc.connectCount() != 0 {
+		t.Fatal("Connect отправлен без входа")
+	}
+	var logs []string
+	for _, ev := range *e.events {
+		if ev.name == eventLog {
+			logs = append(logs, fmt.Sprint(ev.data...))
+		}
+	}
+	if !slices.Equal(logs, []string{"окно входа в VK не открылось"}) {
+		t.Fatalf("журнал окна %q", logs)
+	}
+}
+
+func TestConnectDirectSkipsLogin(t *testing.T) {
+	e := newEnv(t)
+	v := e.importProfile(t, map[string]any{"provider": "direct"})
+	e.complete(t, v.ID)
+	e.svc.status = model.Status{Phase: model.PhaseIdle}
+	if err := e.api.Connect(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.logins != 0 || len(e.svc.vkSessions) != 0 || e.svc.connectCount() != 1 {
+		t.Fatalf("профиль direct: окон %d, вызовы %v", e.logins, e.calls())
+	}
+}
+
+func TestConnectWithSessionSkipsLogin(t *testing.T) {
+	e, v := vkEnv(t)
+	e.svc.status.VKSession = true
+	if err := e.api.Connect(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.calls(); !slices.Equal(got, []string{"connect"}) {
+		t.Fatalf("при сохранённой сессии вызовы %v", got)
+	}
+}
+
+func TestConnectEmitsVKLoginEvent(t *testing.T) {
+	e, v := vkEnv(t)
+	if err := e.api.Connect(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	var got []any
+	for _, ev := range *e.events {
+		if ev.name == eventVKLogin {
+			got = append(got, ev.data...)
+		}
+	}
+	if !slices.Equal(got, []any{true, false}) {
+		t.Fatalf("события vkLogin %v", got)
+	}
+}
+
+// Служба недоступна: окно входа не открывается, ответ как у остальных вызовов службы.
+func TestConnectLoginServiceDown(t *testing.T) {
+	e, v := vkEnv(t)
+	e.svc.statusErr = errNoService
+	if apiCode(t, e.api.Connect(v.ID)) != codeServiceDown || e.logins != 0 {
+		t.Fatalf("без службы окон входа %d", e.logins)
+	}
+}
+
+func TestVKLoginSetsSession(t *testing.T) {
+	e, _ := vkEnv(t)
+	if err := e.api.VKLogin(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.calls(); !slices.Equal(got, []string{"run", "set"}) {
+		t.Fatalf("вызовы %v", got)
+	}
+	e.loginErr = vklogin.ErrCancelled
+	if apiCode(t, e.api.VKLogin()) != codeVKLoginCancelled {
+		t.Fatal("отмена входа не отдана как vk_login_cancelled")
+	}
+}
+
+func TestVKLogoutBusy(t *testing.T) {
+	for _, ph := range []model.Phase{model.PhaseConnecting, model.PhaseVKLogin, model.PhaseConnected, model.PhaseReconnecting, model.PhaseBlocked} {
+		e, _ := vkEnv(t)
+		e.svc.status = model.Status{Phase: ph, VKSession: true}
+		err := e.api.VKLogout()
+		if apiCode(t, err) != codeVKBusy || err.Error() != "Сначала отключитесь" {
+			t.Fatalf("%s: ошибка %v", ph, err)
+		}
+		if e.svc.vkClears != 0 {
+			t.Fatalf("%s: сессия забыта посреди подключения", ph)
+		}
+	}
+}
+
+func TestVKLogoutIdle(t *testing.T) {
+	for _, ph := range []model.Phase{model.PhaseIdle, model.PhaseError} {
+		e, _ := vkEnv(t)
+		e.svc.status = model.Status{Phase: ph, VKSession: true}
+		if err := e.api.VKLogout(); err != nil {
+			t.Fatalf("%s: %v", ph, err)
+		}
+		if e.svc.vkClears != 1 {
+			t.Fatalf("%s: ClearVKSession вызван %d раз", ph, e.svc.vkClears)
+		}
+	}
+}
+
+// Служба отвергла куки с их текстом в ошибке: ни ответ API, ни события окна куки не несут.
+func TestVKLoginErrorHidesCookies(t *testing.T) {
+	e, v := vkEnv(t)
+	e.svc.setVKErr = fmt.Errorf("куки VK не подходят: %s", testCookies)
+	for name, call := range map[string]func() error{
+		"Connect": func() error { return e.api.Connect(v.ID) },
+		"VKLogin": e.api.VKLogin,
+	} {
+		err := call()
+		if err == nil {
+			t.Fatalf("%s: ошибка службы потеряна", name)
+		}
+		for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+			if strings.Contains(cur.Error(), "FAKE-COOKIE") {
+				t.Fatalf("%s: куки в тексте ошибки: %v", name, cur)
+			}
+		}
+		if b := marshalError(err); strings.Contains(string(b), "FAKE-COOKIE") {
+			t.Fatalf("%s: куки в ответе окну: %s", name, b)
+		}
+	}
+	if e.svc.connectCount() != 0 {
+		t.Fatal("Connect отправлен без принятой сессии")
+	}
+	for _, ev := range *e.events {
+		if strings.Contains(fmt.Sprint(ev.data...), "FAKE-COOKIE") {
+			t.Fatalf("куки в событии %s", ev.name)
+		}
 	}
 }

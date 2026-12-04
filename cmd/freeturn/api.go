@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/vanbujhm/freeturn-windows/internal/model"
 	"github.com/vanbujhm/freeturn-windows/internal/profile"
 	"github.com/vanbujhm/freeturn-windows/internal/split"
+	"github.com/vanbujhm/freeturn-windows/internal/vklogin"
 	"github.com/vanbujhm/freeturn-windows/internal/wgconf"
 )
 
@@ -29,6 +31,8 @@ const (
 	eventImport      = "import"
 	eventServiceDown = "service-down"
 	eventUpdate      = "update" // полезная нагрузка UpdateInfo: {Version, URL}
+	// eventVKLogin - bool: окно входа в VK открыто (true) или закрыто (false).
+	eventVKLogin = "vkLogin"
 )
 
 // Коды ошибок API. Интерфейс выбирает по ним текст, Message это запасной русский текст.
@@ -49,6 +53,11 @@ const (
 	codeTooManyRules   = "too_many_rules"
 	codeBadApp         = "bad_app"
 	codeTooManyApps    = "too_many_apps"
+	// Вход в VK перед подключением и из настроек.
+	codeVKLoginCancelled = "vk_login_cancelled"
+	codeWebView2Missing  = "webview2_missing"
+	codeVKLoginFailed    = "vk_login_failed"
+	codeVKBusy           = "vk_busy"
 )
 
 // Error - ошибка метода API. Через MarshalError уходит в интерфейс как JSON, поэтому у полей
@@ -77,6 +86,9 @@ type Service interface {
 	Probe(value string) ([]model.ProbeHop, error)
 	Queries(since uint64) (model.QueryPage, error)
 	ClearQueries() error
+	SetVKSession(model.VKSession) error
+	CancelVKAuth() error
+	ClearVKSession() error
 }
 
 // ProfileView - профиль для интерфейса. Секретов (ключ обфускации, ссылка на звонок,
@@ -133,6 +145,8 @@ type apiDeps struct {
 	// ошибки: человек закрыл диалог.
 	PickFile func(title, filterName, pattern string) (string, error)
 	Now      func() time.Time
+	// VKLogin открывает окно входа в VK. Общий с наблюдателем запасного пути.
+	VKLogin *vkLogin
 }
 
 // API - сервис, привязанный к интерфейсу. Все экспортируемые методы вызываются из окна.
@@ -145,6 +159,7 @@ type API struct {
 	desktopDir   func() (string, error)
 	pickFile     func(title, filterName, pattern string) (string, error)
 	now          func() time.Time
+	login        *vkLogin
 
 	// profMu сериализует цепочки «прочитать профиль, изменить, записать» и удаление.
 	profMu sync.Mutex
@@ -181,6 +196,7 @@ func (a *API) init(d apiDeps) {
 	a.desktopDir = d.DesktopDir
 	a.pickFile = d.PickFile
 	a.now = d.Now
+	a.login = d.VKLogin
 	a.previews = make(map[string]preview)
 	if a.now == nil {
 		a.now = time.Now
@@ -481,6 +497,18 @@ func (a *API) Connect(id string) error {
 		e.Fields = missing
 		return e
 	}
+	// Профилю VK нужна сессия: без неё ядро ждало бы входа уже посреди подключения.
+	if p.Provider != "direct" {
+		st, err := a.svc.Status()
+		if err != nil {
+			return serviceError(err)
+		}
+		if !st.VKSession {
+			if err := a.signIn(); err != nil {
+				return err
+			}
+		}
+	}
 	a.mu.Lock()
 	opts := a.settings.Options
 	a.mu.Unlock()
@@ -512,6 +540,61 @@ func (a *API) remember(id string) {
 		return
 	}
 	a.settings = next
+}
+
+// VKLogin открывает окно входа в VK и передаёт куки службе. Подключение не начинает. Если
+// окно уже открыто (подключение или запасной путь), ждёт его.
+func (a *API) VKLogin() error {
+	return a.signIn()
+}
+
+// VKLogout просит службу забыть сессию VK. Посреди подключения отказывает: служба сразу
+// снова потребовала бы вход.
+func (a *API) VKLogout() error {
+	st, err := a.svc.Status()
+	if err != nil {
+		return serviceError(err)
+	}
+	if st.Phase != model.PhaseIdle && st.Phase != model.PhaseError {
+		return newError(codeVKBusy, "Сначала отключитесь", nil)
+	}
+	if err := a.svc.ClearVKSession(); err != nil {
+		return serviceError(err)
+	}
+	return nil
+}
+
+// signIn ждёт окно входа и отдаёт куки службе. Куки не попадают ни в ошибки, ни в события:
+// ошибка службы заменяется постоянным текстом.
+func (a *API) signIn() error {
+	if a.login == nil {
+		return a.loginError(errors.New("окно входа в VK не настроено"))
+	}
+	a.emit(eventVKLogin, true)
+	res, err := a.login.Do(context.Background())
+	a.emit(eventVKLogin, false)
+	if err != nil {
+		return a.loginError(err)
+	}
+	if err := a.svc.SetVKSession(model.VKSession{Cookies: res.Cookies, UserAgent: res.UserAgent}); err != nil {
+		return serviceError(err)
+	}
+	return nil
+}
+
+// loginError переводит ошибку окна входа в ошибку API. Окно, закрытое через Stop (фаза
+// ушла из vk_login), считается входом, который не состоялся.
+func (a *API) loginError(err error) *Error {
+	switch {
+	case errors.Is(err, vklogin.ErrCancelled), errors.Is(err, context.Canceled):
+		return newError(codeVKLoginCancelled, "Без входа в VK подключиться нельзя", nil)
+	case errors.Is(err, vklogin.ErrWebView2Missing):
+		return newError(codeWebView2Missing, "Для входа в VK нужен WebView2 Runtime", nil)
+	default:
+		// Текст ошибки может цитировать вывод окна входа, в журнал идёт постоянная строка.
+		a.emit(eventLog, logVKLoginFailed)
+		return newError(codeVKLoginFailed, "Окно входа в VK не открылось, подробности в журнале", nil)
+	}
 }
 
 // Disconnect просит службу отключить туннель.

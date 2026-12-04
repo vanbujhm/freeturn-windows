@@ -232,3 +232,27 @@ func (s *supervisor) Logs() ([]string, error) {
 	}
 	return c.Logs()
 }
+
+func (s *supervisor) SetVKSession(v model.VKSession) error {
+	c, err := s.conn()
+	if err != nil {
+		return err
+	}
+	return c.SetVKSession(v)
+}
+
+func (s *supervisor) CancelVKAuth() error {
+	c, err := s.conn()
+	if err != nil {
+		return err
+	}
+	return c.CancelVKAuth()
+}
+
+func (s *supervisor) ClearVKSession() error {
+	c, err := s.conn()
+	if err != nil {
+		return err
+	}
+	return c.ClearVKSession()
+}
