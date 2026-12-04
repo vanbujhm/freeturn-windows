@@ -5,6 +5,7 @@
 //
 //	--tray             окно при запуске скрыто, кроме состояния «Интернет заблокирован»
 //	freeturn://...     ссылка на импорт профиля; запущенному окну её передаёт второй запуск
+//	--vk-login         окно входа в VK; его запускает само окно, результат в stdout
 //
 // Для разработки есть сборка с тегом devconsole (см. dev_on.go): окно не проверяет владельца
 // канала. В обычной сборке этого кода нет, канал обязан принадлежать LocalSystem.
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +34,7 @@ import (
 	"github.com/vanbujhm/freeturn-windows/internal/model"
 	"github.com/vanbujhm/freeturn-windows/internal/profile"
 	"github.com/vanbujhm/freeturn-windows/internal/update"
+	"github.com/vanbujhm/freeturn-windows/internal/vklogin"
 )
 
 // Задаются при сборке: -ldflags "-X main.version=1.2.3 -X main.updateRepo=владелец/имя".
@@ -63,9 +66,18 @@ const (
 )
 
 func main() {
+	// Окно входа в VK - отдельный процесс без Wails и без проверки единственного экземпляра.
+	if isVKLogin(os.Args[1:]) {
+		os.Exit(vklogin.Main())
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fatal(err.Error())
 	}
+}
+
+// isVKLogin: процесс запущен окном как окно входа в VK.
+func isVKLogin(args []string) bool {
+	return slices.Contains(args, vklogin.Flag)
 }
 
 // fatal показывает окно сообщения и завершает программу: окна приложения ещё нет.

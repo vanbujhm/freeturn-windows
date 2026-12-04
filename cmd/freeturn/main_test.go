@@ -34,6 +34,23 @@ func TestLinkArg(t *testing.T) {
 	}
 }
 
+func TestIsVKLogin(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--vk-login"}, true},
+		{[]string{"--tray"}, false},
+		{[]string{}, false},
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := isVKLogin(c.args); got != c.want {
+			t.Errorf("isVKLogin(%q) = %v, ожидалось %v", c.args, got, c.want)
+		}
+	}
+}
+
 func TestMarshalError(t *testing.T) {
 	e := newError(codeIncomplete, "не хватает", nil)
 	e.Fields = []model.Field{model.FieldWGConfig}

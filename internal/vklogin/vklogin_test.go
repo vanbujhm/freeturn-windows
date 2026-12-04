@@ -126,3 +126,59 @@ func TestCleanStale(t *testing.T) {
 		t.Errorf("other тронут: %v", err)
 	}
 }
+
+func TestNetErrorPage(t *testing.T) {
+	cases := []struct {
+		uri    string
+		ok     bool
+		status int32
+		want   bool
+	}{
+		{"https://vk.ru/", false, 13, true},        // имя не разрешилось
+		{"https://vk.ru/", false, 12, true},        // не соединиться
+		{"https://vk.ru/", false, 7, true},         // время вышло
+		{"https://vk.ru/", false, 6, true},         // сервер недоступен
+		{"https://login.vk.ru/x", false, 10, true}, // поддомен
+		{"https://VK.RU/", false, 13, true},
+		{"https://vk.ru/", true, 0, false},      // загрузилась
+		{"https://vk.ru/", false, 14, false},    // отменена
+		{"https://vk.ru/", false, 0, false},     // UNKNOWN, в том числе HTTP 4xx/5xx
+		{"https://vk.ru/", false, 2, false},     // сертификат
+		{"https://ok.ru/", false, 13, false},    // не VK
+		{"https://notvk.ru/", false, 13, false}, // похожий хост
+		{"https://vk.ru.evil/", false, 13, false},
+		{"", false, 13, false},
+	}
+	for _, c := range cases {
+		if got := netErrorPage(c.uri, c.ok, c.status); got != c.want {
+			t.Errorf("netErrorPage(%q, %v, %d) = %v, want %v", c.uri, c.ok, c.status, got, c.want)
+		}
+	}
+}
+
+func TestErrorPageHTML(t *testing.T) {
+	for _, s := range []string{
+		"Не удаётся открыть VK. Если FreeTurn подключён или включена блокировка, отключитесь и войдите в VK в настройках FreeTurn",
+		"Повторить",
+		"location.href='https://vk.ru/'",
+	} {
+		if !strings.Contains(errorPageHTML, s) {
+			t.Errorf("на странице нет %q", s)
+		}
+	}
+}
+
+func TestScriptString(t *testing.T) {
+	cases := map[string]string{
+		`"Mozilla/5.0 (Windows NT 10.0)"`: "Mozilla/5.0 (Windows NT 10.0)",
+		`"a\"b"`:                          `a"b`,
+		`null`:                            "",
+		`42`:                              "",
+		``:                                "",
+	}
+	for raw, want := range cases {
+		if got := scriptString(raw); got != want {
+			t.Errorf("scriptString(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
