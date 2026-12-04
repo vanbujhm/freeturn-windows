@@ -253,7 +253,7 @@ func run(args []string) error {
 		},
 		OnShutdown: func() {
 			stopUpdates()
-			login.Stop() // процесс окна входа не переживает программу
+			login.Close() // процесс окна входа не переживает программу
 			if sup != nil {
 				sup.Stop()
 			}

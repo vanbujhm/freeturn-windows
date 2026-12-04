@@ -165,6 +165,8 @@ type testEnv struct {
 	loginResult vklogin.Result
 	loginErr    error
 	logins      int
+	// loginWait, если задан, держит окно входа открытым, пока не вернёт; ошибка - ответ окна.
+	loginWait func(ctx context.Context) error
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -197,11 +199,16 @@ func newEnv(t *testing.T) *testEnv {
 			return env.pickPath, env.pickErr
 		},
 		// Окно входа в VK без процесса: ответ задаёт тест.
-		VKLogin: newVKLogin(func(context.Context) (vklogin.Result, error) {
+		VKLogin: newVKLogin(func(ctx context.Context) (vklogin.Result, error) {
 			env.svc.note("run")
 			env.svc.mu.Lock()
 			env.logins++
 			env.svc.mu.Unlock()
+			if env.loginWait != nil {
+				if err := env.loginWait(ctx); err != nil {
+					return vklogin.Result{}, err
+				}
+			}
 			return env.loginResult, env.loginErr
 		}),
 	})
@@ -676,10 +683,12 @@ func TestOnServiceUpResumesAwaitingProfile(t *testing.T) {
 	before := e.svc.connectCount()
 
 	e.api.onServiceUp(model.Status{Phase: model.PhaseConnected}, false)
+	e.api.bg.Wait()
 	if e.svc.connectCount() != before {
 		t.Fatal("профиль отправлен службе, которая его не ждёт")
 	}
 	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle, AwaitingProfile: true}, false)
+	e.api.bg.Wait()
 	if e.svc.connectCount() != before+1 || e.svc.connects[before].Profile.ID != v.ID {
 		t.Fatal("LastProfileID не отправлен заново")
 	}
@@ -698,6 +707,7 @@ func TestOnServiceUpConnectOnLaunch(t *testing.T) {
 	before := e.svc.connectCount()
 
 	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, true)
+	e.api.bg.Wait()
 	if e.svc.connectCount() != before {
 		t.Fatal("подключение при запуске выключено, но Connect вызван")
 	}
@@ -708,10 +718,12 @@ func TestOnServiceUpConnectOnLaunch(t *testing.T) {
 	}
 	e.api.onServiceUp(model.Status{Phase: model.PhaseConnected}, true)
 	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, false)
+	e.api.bg.Wait()
 	if e.svc.connectCount() != before {
 		t.Fatal("подключение при запуске сработало не там, где нужно")
 	}
 	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, true)
+	e.api.bg.Wait()
 	if e.svc.connectCount() != before+1 {
 		t.Fatal("подключение при запуске не выполнено")
 	}
@@ -1532,5 +1544,126 @@ func TestVKLoginErrorHidesCookies(t *testing.T) {
 		if strings.Contains(fmt.Sprint(ev.data...), "FAKE-COOKIE") {
 			t.Fatalf("куки в событии %s", ev.name)
 		}
+	}
+}
+
+// lastVK - окружение vk, где профиль уже подключали (LastProfileID задан), а сессии VK у
+// службы теперь нет.
+func lastVK(t *testing.T, onLaunch bool) *testEnv {
+	t.Helper()
+	e, v := vkEnv(t)
+	e.svc.status.VKSession = true
+	if err := e.api.Connect(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if onLaunch {
+		s := e.api.Settings()
+		s.ConnectOnLaunch = true
+		if err := e.api.SaveSettings(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.svc.mu.Lock()
+	e.svc.status.VKSession = false
+	e.svc.calls = nil
+	e.svc.mu.Unlock()
+	return e
+}
+
+// После перезапуска службы профиль уходит без входа: сеть может быть заблокирована, а
+// отсутствие сессии покрывают фаза vk_login и запасной путь.
+func TestOnServiceUpRestoreSkipsLogin(t *testing.T) {
+	e := lastVK(t, false)
+	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle, AwaitingProfile: true}, false)
+	e.api.bg.Wait()
+	if got := e.calls(); !slices.Equal(got, []string{"connect"}) {
+		t.Fatalf("восстановление профиля: вызовы %v", got)
+	}
+}
+
+func TestOnServiceUpLaunchLogsIn(t *testing.T) {
+	e := lastVK(t, true)
+	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, true)
+	e.api.bg.Wait()
+	if got := e.calls(); !slices.Equal(got, []string{"run", "set", "connect"}) {
+		t.Fatalf("подключение при запуске: вызовы %v", got)
+	}
+}
+
+// gateLogin держит окно входа открытым до release или отмены ctx; started - окно открыто.
+func gateLogin(e *testEnv) (started chan struct{}, release chan struct{}) {
+	started, release = make(chan struct{}, 8), make(chan struct{})
+	e.loginWait = func(ctx context.Context) error {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return started, release
+}
+
+func waitChan(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal(what)
+	}
+}
+
+// Пока окно входа ждёт человека, supervisor продолжает следить за каналом: обрыв службы
+// замечается сразу. Второе автоматическое подключение не начинается.
+func TestOnServiceUpDoesNotBlockSupervisor(t *testing.T) {
+	fastRetry(t)
+	e := lastVK(t, true)
+	started, release := gateLogin(e)
+
+	sc := &script{}
+	c := newFakeConn(model.Status{Phase: model.PhaseIdle})
+	sc.add(c)
+	r := newRecorder()
+	returned := make(chan struct{}, 1)
+	s := newSupervisor(sc.dial, r.onEvent, r.onDown, func(st model.Status, first bool) {
+		r.onUp(st, first)
+		e.api.onServiceUp(st, first)
+		returned <- struct{}{}
+	})
+	s.Start()
+	defer s.Stop()
+
+	waitChan(t, started, "окно входа не открыто")
+	waitChan(t, returned, "onUp ждёт окно входа")
+	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, true)
+
+	c.Close()
+	if got := r.waitLog(t, 2); got[1] != "down" {
+		t.Fatalf("обрыв службы не замечен, пока открыто окно входа: %v", got)
+	}
+
+	close(release)
+	e.api.bg.Wait()
+	if e.logins != 1 || e.svc.connectCount() != 2 { // 2: первое подключение из lastVK
+		t.Fatalf("окон входа %d, подключений %d", e.logins, e.svc.connectCount())
+	}
+}
+
+// Выход из программы закрывает окно входа, и фоновое подключение заканчивается без Connect.
+func TestOnServiceUpShutdownUnblocks(t *testing.T) {
+	e := lastVK(t, true)
+	started, _ := gateLogin(e)
+	e.api.onServiceUp(model.Status{Phase: model.PhaseIdle}, true)
+	waitChan(t, started, "окно входа не открыто")
+	e.api.login.Close()
+	done := make(chan struct{})
+	go func() { e.api.bg.Wait(); close(done) }()
+	waitChan(t, done, "фоновое подключение не закончилось после Close")
+	if got := e.calls(); !slices.Equal(got, []string{"run"}) {
+		t.Fatalf("после выхода вызовы %v", got)
+	}
+	if _, err := e.api.login.Do(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("после Close окно входа открывается снова: %v", err)
 	}
 }

@@ -23,8 +23,9 @@ const (
 type vkLogin struct {
 	run func(context.Context) (vklogin.Result, error)
 
-	mu  sync.Mutex
-	cur *loginFlight
+	mu     sync.Mutex
+	cur    *loginFlight
+	closed bool // программа выходит, новых окон не будет
 }
 
 // loginFlight - один запуск окна входа. res и err заполнены, когда закрыт done.
@@ -43,6 +44,10 @@ func newVKLogin(run func(context.Context) (vklogin.Result, error)) *vkLogin {
 // отменяет только ожидание этого вызова: окно остаётся для остальных, закрывает его Stop.
 func (l *vkLogin) Do(ctx context.Context) (vklogin.Result, error) {
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return vklogin.Result{}, context.Canceled
+	}
 	f := l.cur
 	if f == nil {
 		runCtx, cancel := context.WithCancel(context.Background())
@@ -80,6 +85,15 @@ func (l *vkLogin) Stop() {
 		l.cur.cancel()
 		l.cur = nil
 	}
+}
+
+// Close - Stop при выходе из программы: закрывает идущее окно и не даёт открыть новое тем,
+// кто ещё не дошёл до Do.
+func (l *vkLogin) Close() {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	l.Stop()
 }
 
 // vkLoginWatcher - запасной путь: смотрит на поток состояний службы. Фаза стала vk_login

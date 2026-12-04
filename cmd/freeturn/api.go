@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vanbujhm/freeturn-windows/internal/ipc"
@@ -174,6 +175,11 @@ type API struct {
 	update        *UpdateInfo
 	// connected - настройки последнего успешного Connect: с ними сверяется проверка адреса.
 	connected *model.Options
+
+	// resuming: идёт подключение из onServiceUp. Оно может ждать окно входа в VK сколько
+	// угодно, поэтому идёт в своей горутине, одно за раз; bg ждут тесты.
+	resuming atomic.Bool
+	bg       sync.WaitGroup
 }
 
 func newAPI(d apiDeps) *API {
@@ -487,7 +493,14 @@ func errText(err error) string {
 }
 
 // Connect отправляет службе профиль и настройки. Неполный профиль службе не отправляется.
+// Профилю VK без сохранённой сессии сначала нужен вход.
 func (a *API) Connect(id string) error {
+	return a.connect(id, true)
+}
+
+// connect - Connect; preLogin=false пропускает вход перед подключением (восстановление
+// профиля после перезапуска службы).
+func (a *API) connect(id string, preLogin bool) error {
 	p, ok := a.store.Get(id)
 	if !ok {
 		return newError(codeNoProfile, "профиль не найден", nil)
@@ -498,7 +511,7 @@ func (a *API) Connect(id string) error {
 		return e
 	}
 	// Профилю VK нужна сессия: без неё ядро ждало бы входа уже посреди подключения.
-	if p.Provider != "direct" {
+	if preLogin && p.Provider != "direct" {
 		st, err := a.svc.Status()
 		if err != nil {
 			return serviceError(err)
@@ -872,6 +885,12 @@ func (a *API) ClearQueries() error {
 // onServiceUp вызывается при каждом (пере)подключении к каналу службы. Если служба
 // перезапустилась и ждёт профиль, окно отправляет последний заново. Иначе при первом
 // подключении после запуска программы выполняется «подключение при запуске».
+//
+// Вызов идёт из горутины supervisor, которая следит за каналом, поэтому подключение
+// уходит в свою горутину: окно входа в VK может ждать человека сколько угодно. Профиль
+// после перезапуска службы отправляется без входа: блокировка kill switch может уже стоять,
+// а без сессии ядро само перейдёт в vk_login, и окно откроет запасной путь. Подключение при
+// запуске - просьба человека, сеть ещё не заблокирована, поэтому вход идёт заранее.
 func (a *API) onServiceUp(st model.Status, first bool) {
 	a.emit(eventStatus, st)
 	a.mu.Lock()
@@ -881,15 +900,25 @@ func (a *API) onServiceUp(st model.Status, first bool) {
 	if id == "" {
 		return
 	}
+	var preLogin bool
 	switch {
 	case st.AwaitingProfile:
 	case first && onLaunch && st.Phase == model.PhaseIdle:
+		preLogin = true
 	default:
 		return
 	}
-	if err := a.Connect(id); err != nil {
-		a.emit(eventLog, "не удалось подключиться автоматически: "+errText(err))
+	if !a.resuming.CompareAndSwap(false, true) {
+		return // прошлое автоматическое подключение ещё ждёт
 	}
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		defer a.resuming.Store(false)
+		if err := a.connect(id, preLogin); err != nil {
+			a.emit(eventLog, "не удалось подключиться автоматически: "+errText(err))
+		}
+	}()
 }
 
 func newToken() (string, error) {
