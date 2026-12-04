@@ -22,7 +22,7 @@ const profile = goSource("internal/model/profile.go");
 const errorCodes = codes(status, /^\s*Err\w+\s+ErrorCode\s*=\s*"([a-z_]+)"/gm);
 const warningCodes = codes(status, /^\s*Warn\w+\s+WarningCode\s*=\s*"([a-z_]+)"/gm);
 const phaseCodes = codes(status, /^\s*Phase\w+\s+Phase\s*=\s*"([a-z_]+)"/gm);
-const apiCodes = codes(api, /^\s*code\w+\s*=\s*"([a-z_]+)"/gm);
+const apiCodes = codes(api, /^\s*code\w+\s*=\s*"([a-z0-9_]+)"/gm);
 const skipReasons = codes(rules, /^\s*Reason\w+\s*=\s*"([a-z_]+)"/gm);
 const fieldCodes = codes(profile, /^\s*Field\w+\s+Field\s*=\s*"(\w+)"/gm);
 const kindCodes = codes(profile, /^\s*Rule\w+\s+RuleKind\s*=\s*"(\w+)"/gm);
