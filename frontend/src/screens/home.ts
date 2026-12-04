@@ -19,10 +19,12 @@ export function createHome(goto: Goto): Screen {
   let pendingToken = 0;
   let view: StatusView = currentView();
 
-  // Пока открыто окно входа в VK, фаза ещё idle: показывается вход, а кнопка ждёт.
+  // Пока открыто окно входа в VK, подключение ещё не началось (фаза idle или error):
+  // показывается вход, а кнопка, которая предлагала бы подключиться, ждёт.
   function currentView(): StatusView {
-    if (state.vkLogin && state.status.Phase === "idle") return { ...S.phases.vk_login, button: "disabled" };
-    return describeStatus(state.status);
+    const v = describeStatus(state.status);
+    if (state.vkLogin && v.button === "connect") return { ...S.phases.vk_login, button: "disabled" };
+    return v;
   }
 
   const updateText = h("span", { class: "grow" });
