@@ -44,9 +44,13 @@ func Run(ctx context.Context, exe string) (Result, error) {
 	cmd.Stdout = out
 	cmd.Stderr = nil // NUL: без канала и горутины копирования
 	cmd.WaitDelay = waitDelay
-	_ = cmd.Run() // код выхода не важен
+	runErr := cmd.Run()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Result{}, ctxErr
+	}
+	if cmd.ProcessState == nil {
+		// процесс не стартовал: отдаём настоящую причину, код выхода не важен
+		return Result{}, runErr
 	}
 	if out.full {
 		return Result{}, errTooBig

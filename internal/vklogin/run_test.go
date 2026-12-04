@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -98,5 +99,12 @@ func TestRunCancelGrandchildHoldsPipes(t *testing.T) {
 	}
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("отмена заняла %v", d)
+	}
+}
+
+func TestRunStartFailure(t *testing.T) {
+	_, err := Run(context.Background(), filepath.Join(t.TempDir(), "нет-такого.exe"))
+	if err == nil || errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v", err)
 	}
 }
