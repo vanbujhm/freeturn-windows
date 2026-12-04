@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -21,13 +22,16 @@ const (
 	noticesPath = "LICENSES/THIRD-PARTY-NOTICES.txt"
 	fhttpPath   = "github.com/bogdanfinn/fhttp"
 	wailsTitle  = "@wailsio/runtime"
-	listFormat  = `{{with .Module}}{{.Path}} {{.Version}} {{.Dir}}{{with .Replace}} {{.Path}}@{{.Version}}{{end}}{{end}}`
+	// Поля через табуляцию: в путях бывают пробелы. Первое - каталог пакета, дальше модуль.
+	listFormat = "{{.Dir}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{with .Replace}}{{.Path}}@{{.Version}}{{end}}{{end}}"
 )
 
 var sep = strings.Repeat("=", 78)
 
 type module struct {
 	path, version, dir, replace string
+	// pkgDirs - каталоги вкомпилированных пакетов модуля, отличные от корня модуля.
+	pkgDirs []string
 }
 
 func main() {
@@ -95,6 +99,25 @@ func run() error {
 			}
 			section(&out, title+"  —  "+f, string(text))
 		}
+		// Свои LICENSE*/COPYING* в каталогах пакетов, например webviewloader у go-webview2.
+		for _, sub := range m.pkgDirs {
+			subDir := filepath.Join(m.dir, filepath.FromSlash(sub))
+			subFiles, err := noticeFiles(subDir, false)
+			if err != nil {
+				return err
+			}
+			subTitle := m.path + "/" + sub + " " + m.version
+			if m.replace != "" {
+				subTitle += " (замена: " + m.replace + ")"
+			}
+			for _, f := range subFiles {
+				text, err := os.ReadFile(filepath.Join(subDir, f))
+				if err != nil {
+					return err
+				}
+				section(&out, subTitle+"  —  "+f, string(text))
+			}
+		}
 	}
 
 	goText, err := goLicense()
@@ -142,27 +165,42 @@ func listModules() ([]module, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	var mods []module
+	byPath := map[string]*module{}
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
+		f := strings.Split(strings.TrimRight(line, "\r"), "\t")
 		// У стандартной библиотеки модуля нет, у главного модуля нет версии.
-		if len(f) < 3 || seen[f[0]] {
+		if len(f) < 5 || f[1] == "" || f[2] == "" {
 			continue
 		}
-		m := module{path: f[0], version: f[1], dir: f[2]}
-		if len(f) > 3 {
-			m.replace = f[3]
+		pkgDir, path := f[0], f[1]
+		m := byPath[path]
+		if m == nil {
+			m = &module{path: path, version: f[2], dir: f[3], replace: f[4]}
+			byPath[path] = m
 		}
-		seen[m.path] = true
-		mods = append(mods, m)
+		rel, err := filepath.Rel(m.dir, pkgDir)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if !slices.Contains(m.pkgDirs, rel) {
+			m.pkgDirs = append(m.pkgDirs, rel)
+		}
+	}
+	mods := make([]module, 0, len(byPath))
+	for _, m := range byPath {
+		sort.Strings(m.pkgDirs)
+		mods = append(mods, *m)
 	}
 	sort.Slice(mods, func(i, j int) bool { return mods[i].path < mods[j].path })
 	return mods, nil
 }
 
 // licenseFiles возвращает файлы LICENSE*, COPYING*, PATENTS* из корня модуля по алфавиту.
-func licenseFiles(dir string) ([]string, error) {
+func licenseFiles(dir string) ([]string, error) { return noticeFiles(dir, true) }
+
+// noticeFiles возвращает файлы LICENSE*, COPYING* (и PATENTS*, если patents) из каталога по алфавиту.
+func noticeFiles(dir string, patents bool) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -173,7 +211,7 @@ func licenseFiles(dir string) ([]string, error) {
 			continue
 		}
 		up := strings.ToUpper(e.Name())
-		if strings.HasPrefix(up, "LICENSE") || strings.HasPrefix(up, "COPYING") || strings.HasPrefix(up, "PATENTS") {
+		if strings.HasPrefix(up, "LICENSE") || strings.HasPrefix(up, "COPYING") || (patents && strings.HasPrefix(up, "PATENTS")) {
 			files = append(files, e.Name())
 		}
 	}
