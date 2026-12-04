@@ -241,7 +241,7 @@ func newServiceLog(dir string, echo io.Writer, broadcast func(string)) *serviceL
 }
 
 // write разносит строку. Строки debug идут только на экран: Masker знает лишь секреты профиля,
-// а ядро пишет на этом уровне куки и тело запросов капчи. Файл уходит в диагностику, а кольцо
+// а ядро пишет на этом уровне куки и тело запросов VK. Файл уходит в диагностику, а кольцо
 // и рассылка попадают в окно.
 func (l *serviceLog) write(level, msg string) {
 	line := l.now().Format(time.DateTime) + " [" + level + "] " + msg

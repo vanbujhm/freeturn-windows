@@ -66,7 +66,7 @@ func run(ctx context.Context, o runOptions) error {
 	defer logs.close()
 	logs.write(mobile.LevelInfo, "служба запускается")
 	if o.debug {
-		logs.write(mobile.LevelWarn, "подробные строки ядра идут только в консоль: в них куки и токены капчи, не передавайте их")
+		logs.write(mobile.LevelWarn, "подробные строки ядра идут только в консоль: в них куки и токены сессии VK, не передавайте их")
 	}
 
 	clearStaleAdapter(tunnel.RemoveStale, logs.write)

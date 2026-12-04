@@ -24,7 +24,7 @@ import (
 const (
 	serviceName = "FreeTurnService"
 	// debugFlag включает строки ядра уровня debug. Только для console: в них есть куки и токены
-	// капчи, поэтому установленная служба этот аргумент не читает.
+	// сессии VK, поэтому установленная служба этот аргумент не читает.
 	debugFlag = "-debug"
 	// servicePipeSDDL задаёт владельца канала: окно проверяет, что это ровно LocalSystem.
 	servicePipeSDDL = "O:SY" + ipc.PipeSDDL
