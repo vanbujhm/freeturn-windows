@@ -1,39 +1,55 @@
 package vklogin
 
 import (
+	"bytes"
 	"context"
-	"io"
 	"os/exec"
+	"time"
 )
+
+// limitWriter копирует не больше max байт; при превышении вызывает onFull
+// и дальше отбрасывает данные, чтобы канал не заполнялся.
+type limitWriter struct {
+	buf    bytes.Buffer
+	max    int
+	onFull func()
+	full   bool
+}
+
+func (w *limitWriter) Write(p []byte) (int, error) {
+	if w.full {
+		return len(p), nil
+	}
+	if room := w.max - w.buf.Len(); len(p) > room {
+		w.buf.Write(p[:room])
+		w.full = true
+		w.onFull()
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
+// waitDelay ограничивает ожидание каналов, которые держат внуки процесса
+// (msedgewebview2) после завершения родителя.
+const waitDelay = 2 * time.Second
 
 // Run запускает exe с Flag, читает stdout (не больше maxOutput) и разбирает
 // результат. Код выхода не важен — решает только строка с Marker. Отмена ctx
-// убивает процесс и возвращает ctx.Err().
+// убивает процесс и возвращает ctx.Err() за ограниченное время.
 func Run(ctx context.Context, exe string) (Result, error) {
-	cmd := exec.CommandContext(ctx, exe, Flag)
-	cmd.Stderr = io.Discard
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return Result{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return Result{}, err
-	}
-	out, readErr := io.ReadAll(io.LimitReader(stdout, maxOutput+1))
-	tooBig := len(out) > maxOutput
-	if tooBig {
-		// Лишнее не читаем: процесс мог бы повиснуть на заполненном канале.
-		_ = cmd.Process.Kill()
-	}
-	_ = cmd.Wait()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := &limitWriter{max: maxOutput, onFull: cancel}
+	cmd := exec.CommandContext(runCtx, exe, Flag)
+	cmd.Stdout = out
+	cmd.Stderr = nil // NUL: без канала и горутины копирования
+	cmd.WaitDelay = waitDelay
+	_ = cmd.Run() // код выхода не важен
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Result{}, ctxErr
 	}
-	if tooBig {
+	if out.full {
 		return Result{}, errTooBig
 	}
-	if readErr != nil {
-		return Result{}, readErr
-	}
-	return ParseOutput(out)
+	return ParseOutput(out.buf.Bytes())
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 )
@@ -21,6 +22,19 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "sleep":
 		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "grandchild":
+		// внук наследует stdout/stderr и держит каналы открытыми
+		gc := exec.Command(os.Args[0])
+		gc.Env = append(os.Environ(), "VKLOGIN_HELPER=sleep10")
+		gc.Stdout, gc.Stderr = os.Stdout, os.Stderr
+		if err := gc.Start(); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "sleep10":
+		time.Sleep(10 * time.Second)
 		os.Exit(0)
 	case "big":
 		buf := make([]byte, maxOutput+1024)
@@ -69,6 +83,20 @@ func TestRunCancel(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("отмена заняла %v", d)
+	}
+}
+
+func TestRunCancelGrandchildHoldsPipes(t *testing.T) {
+	t.Setenv("VKLOGIN_HELPER", "grandchild")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := Run(ctx, os.Args[0])
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("отмена заняла %v", d)
 	}
 }
