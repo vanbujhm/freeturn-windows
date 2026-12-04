@@ -115,6 +115,21 @@ describe("аккаунт VK", () => {
     expect(btn(el, "Выйти из VK").disabled).toBe(true);
   });
 
+  test("вход выполнен, фаза blocked: кнопка выхода неактивна", () => {
+    state.status = { Phase: "blocked", VKSession: true };
+    expect(btn(mount(), "Выйти из VK").disabled).toBe(true);
+  });
+
+  test("вход выполнен, фаза error: кнопка выхода активна", () => {
+    state.status = { Phase: "error", VKSession: true };
+    expect(btn(mount(), "Выйти из VK").disabled).toBe(false);
+  });
+
+  test("входа нет, фаза connected: кнопка входа активна", () => {
+    state.status = { Phase: "connected", VKSession: false };
+    expect(btn(mount(), "Войти в VK").disabled).toBe(false);
+  });
+
   test("входа нет: «Вход не выполнен» и «Войти в VK»", async () => {
     state.status = { Phase: "idle", VKSession: false };
     const el = mount();

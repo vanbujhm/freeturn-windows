@@ -135,8 +135,9 @@ export function createSettings(): Screen {
     vkState.textContent = signedIn ? S.settings.vkSignedIn : S.settings.vkSignedOut;
     vkLogin.hidden = signedIn;
     vkLogout.hidden = !signedIn;
-    vkLogin.disabled = live || vkBusy;
-    vkLogout.disabled = live || vkBusy;
+    const phase = state.status.Phase;
+    vkLogin.disabled = vkBusy || state.vkLogin;
+    vkLogout.disabled = vkBusy || (phase !== "idle" && phase !== "error");
   }
 
   subscribe("settings", render);
