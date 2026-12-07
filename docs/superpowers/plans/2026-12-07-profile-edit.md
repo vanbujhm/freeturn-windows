@@ -189,7 +189,9 @@ git commit -m "feat: проверка полей профиля по прави�
 Порядок внутри `UpdateProfile` (в замыкании `updateProfile`): обрезать пробелы у строк и у
 каждого DNS-сервера, пустые серверы выкинуть; `Name` пусто → `Peer`; ключ: непустой
 `strings.ToLower` заменяет `p.ObfKey`, пустой оставляет прежний; скопировать поля; `ObfProfile`
-пусто → `none`; `link.Validate(p)`, `*link.FieldError` → `bad_field` с `fe.Field` и `fe.Err.Error()`;
+пусто → `none`; `link.Validate(p)`, `*link.FieldError` → `bad_field` с `fe.Field` и `fe.Err.Error()`
+(для `provider`, который форма не меняет, текст `провайдер профиля не поддерживается, импортируйте
+профиль заново`);
 если `p.WGConfig != ""` и MTU изменился - `wgconf.ParseForTunnel(p.WGConfig, p.MTU)`, ошибка →
 `bad_field` по `mtu` с текстом `в конфиге WireGuard нет MTU, задайте его здесь`. `linkError`:
 `errors.Is(err, link.ErrField)` → `codeBadLink` с текстом причины (через `errors.As` на
