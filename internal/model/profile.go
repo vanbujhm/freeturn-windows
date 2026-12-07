@@ -15,6 +15,23 @@ const (
 	FieldWGConfig Field = "wgConfig"
 )
 
+// Поля, которые проверяет link.Validate и меняет форма «Изменить». Строки совпадают с
+// именами полей формы в интерфейсе.
+const (
+	FieldName           Field = "name"
+	FieldProvider       Field = "provider"
+	FieldPeer           Field = "peer"
+	FieldTransport      Field = "transport"
+	FieldThreads        Field = "threads"
+	FieldStreamsPerCred Field = "streamsPerCred"
+	FieldObfProfile     Field = "obfProfile"
+	FieldObfKey         Field = "obfKey"
+	FieldObfTiming      Field = "obfTimingMs"
+	FieldDNSMode        Field = "dnsMode"
+	FieldDNSServers     Field = "dnsServers"
+	FieldMTU            Field = "mtu"
+)
+
 // Profile описывает один профиль подключения.
 type Profile struct {
 	ID, Name, Provider, Peer, Transport       string
