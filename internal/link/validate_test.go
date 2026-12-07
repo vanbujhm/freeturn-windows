@@ -21,6 +21,10 @@ func TestValidateAccepts(t *testing.T) {
 		{"минимальный профиль", func(p *model.Profile) {}},
 		{"имя хоста", func(p *model.Profile) { p.Peer = "vpn.example.com:443" }},
 		{"IPv6", func(p *model.Profile) { p.Peer = "[2001:db8::1]:56000" }},
+		// Системный резолвер принимает подчёркивание и точку в конце: такие ссылки подключаются.
+		{"подчёркивание в имени", func(p *model.Profile) { p.Peer = "srv_1.example.com:443" }},
+		{"точка в конце имени", func(p *model.Profile) { p.Peer = "vpn.example.com.:443" }},
+		{"DNS-сервер с точкой в конце", func(p *model.Profile) { p.DNSServers = []string{"dns.example."} }},
 		{"direct", func(p *model.Profile) { p.Provider = "direct" }},
 		{"udp", func(p *model.Profile) { p.Transport = "udp" }},
 		{"tcp", func(p *model.Profile) { p.Transport = "tcp" }},

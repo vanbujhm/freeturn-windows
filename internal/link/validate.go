@@ -124,12 +124,14 @@ func validDNSServer(s string) bool {
 	return validHost(s)
 }
 
-// validHost: IP без зоны или имя из ASCII-букв, цифр, точек и дефисов без пустых меток.
-// Имена не на латинице принимаются в punycode.
+// validHost: IP без зоны или имя из ASCII-букв, цифр, точек, дефисов и подчёркиваний без
+// пустых меток; одна точка в конце допустима. Это то, что принимает системный резолвер, через
+// который ядро ищет адрес. Имена не на латинице принимаются в punycode.
 func validHost(h string) bool {
 	if a, err := netip.ParseAddr(h); err == nil {
 		return a.Zone() == ""
 	}
+	h = strings.TrimSuffix(h, ".")
 	if h == "" || len(h) > 253 {
 		return false
 	}
@@ -138,7 +140,7 @@ func validHost(h string) bool {
 			return false
 		}
 		for _, r := range label {
-			ok := r == '-' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+			ok := r == '-' || r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 			if !ok {
 				return false
 			}

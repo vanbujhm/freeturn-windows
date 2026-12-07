@@ -39,9 +39,10 @@ export function createProfileForm(p: ProfileView): ProfileForm {
         ...extra,
       }),
     );
+  const numbers: HTMLInputElement[] = [];
   // В числовом поле ноль - «по умолчанию», поэтому показывается пустым.
   const num = (name: string, value: number, placeholder: string) =>
-    track(
+    trackNumber(
       h("input", {
         class: "input",
         type: "number",
@@ -61,6 +62,10 @@ export function createProfileForm(p: ProfileView): ProfileForm {
   function track<T extends Control>(el: T): T {
     controls.push(el);
     return el;
+  }
+  function trackNumber(el: HTMLInputElement): HTMLInputElement {
+    numbers.push(el);
+    return track(el);
   }
 
   const name = text("name", p.Name);
@@ -116,6 +121,18 @@ export function createProfileForm(p: ProfileView): ProfileForm {
     return Number.isFinite(n) ? n : 0;
   };
 
+  // notInteger: поле с дробью, экспонентой или недописанным числом. Такое значение не
+  // округляется и не становится «по умолчанию» молча. Отрицательное проверит окно.
+  const notInteger = (c: HTMLInputElement) => c.validity.badInput || (c.value.trim() !== "" && !/^-?\d+$/.test(c.value.trim()));
+
+  function markInvalid(c: Control | undefined, message: string): void {
+    c?.classList.add("invalid");
+    c?.setAttribute("aria-invalid", "true");
+    errorText.textContent = message;
+    errorText.hidden = false;
+    c?.focus();
+  }
+
   function clearError(): void {
     for (const c of controls) {
       c.classList.remove("invalid");
@@ -128,9 +145,14 @@ export function createProfileForm(p: ProfileView): ProfileForm {
   let busy = false;
   async function save(): Promise<void> {
     if (busy) return;
+    clearError();
+    const wrong = numbers.find(notInteger);
+    if (wrong) {
+      markInvalid(wrong, S.profiles.form.notInteger);
+      return;
+    }
     busy = true;
     saveBtn.disabled = true;
-    clearError();
     try {
       await API.UpdateProfile(p.ID, {
         Name: name.value,
@@ -154,12 +176,10 @@ export function createProfileForm(p: ProfileView): ProfileForm {
     } catch (e) {
       const info = toApiError(e);
       if (info.code === "bad_field") {
-        const bad = controls.find((c) => c.name === info.fields[0]);
-        bad?.classList.add("invalid");
-        bad?.setAttribute("aria-invalid", "true");
-        errorText.textContent = info.message || S.apiErrors.bad_field;
-        errorText.hidden = false;
-        bad?.focus();
+        markInvalid(
+          controls.find((c) => c.name === info.fields[0]),
+          info.message || S.apiErrors.bad_field,
+        );
       } else {
         fail(e);
       }

@@ -155,6 +155,15 @@ describe("форма правки профиля", () => {
     expect(el.textContent).not.toContain("плохо");
   });
 
+  test("нецелое число не уходит в правку и подсвечено", async () => {
+    const { el } = mount();
+    setValue(el, "threads", "1.5");
+    save(el);
+    await vi.waitFor(() => expect(field(el, "threads")!.classList.contains("invalid")).toBe(true));
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect(el.textContent).toContain(S.profiles.form.notInteger);
+  });
+
   test("прочие ошибки уходят в fail", async () => {
     const err = { cause: { code: "storage", message: "диск", fields: [] } };
     updateProfile.mockRejectedValue(err);

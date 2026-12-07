@@ -234,6 +234,7 @@ export const profiles = {
     mtu: "MTU",
     default: "по умолчанию",
     fromConfig: "из конфига",
+    notInteger: "Нужно целое число",
   },
   delete: "Удалить",
   deleteTitle: "Удалить профиль?",
