@@ -50,6 +50,8 @@ const (
 	codeTooManyRules   = "too_many_rules"
 	codeBadApp         = "bad_app"
 	codeTooManyApps    = "too_many_apps"
+	// codeBadField: правка профиля отвергнута, в Fields одно поле, Message - причина.
+	codeBadField = "bad_field"
 )
 
 // Error - ошибка метода API. Через MarshalError уходит в интерфейс как JSON, поэтому у полей
@@ -86,6 +88,20 @@ type ProfileView struct {
 	ID, Name, Peer, Provider, ClientID string
 	GeneratedClientID                  bool
 	Missing                            []model.Field
+	// Параметры для формы «Изменить». Нули и пустые строки значат «по умолчанию».
+	Transport, ObfProfile, DNSMode            string
+	Threads, StreamsPerCred, ObfTimingMs, MTU int
+	DNSServers                                []string
+	// KeySet: ключ обфускации задан. Сам ключ интерфейс не получает.
+	KeySet bool
+}
+
+// ProfileEdit - то, что меняет форма «Изменить». Пустой ObfKey оставляет прежний ключ.
+// Провайдер, ClientID, ссылка на звонок и конфиг WireGuard этой правкой не меняются.
+type ProfileEdit struct {
+	Name, Peer, Transport, ObfProfile, ObfKey, DNSMode string
+	Threads, StreamsPerCred, ObfTimingMs, MTU          int
+	DNSServers                                         []string
 }
 
 // ImportPreview - то, что человек подтверждает перед сохранением профиля.
@@ -228,10 +244,18 @@ func viewOf(p model.Profile) ProfileView {
 	if missing == nil {
 		missing = []model.Field{}
 	}
+	servers := p.DNSServers
+	if servers == nil {
+		servers = []string{}
+	}
 	return ProfileView{
 		ID: p.ID, Name: p.Name, Peer: p.Peer, Provider: p.Provider,
 		ClientID: p.ClientID, GeneratedClientID: p.GeneratedClientID,
-		Missing: missing,
+		Missing:   missing,
+		Transport: p.Transport, ObfProfile: p.ObfProfile, DNSMode: p.DNSMode,
+		Threads: p.Threads, StreamsPerCred: p.StreamsPerCred, ObfTimingMs: p.ObfTimingMs, MTU: p.MTU,
+		DNSServers: servers,
+		KeySet:     p.ObfKey != "",
 	}
 }
 
@@ -240,6 +264,11 @@ func viewOf(p model.Profile) ProfileView {
 var linkRefusals = []error{link.ErrScheme, link.ErrPayload, link.ErrVersion, link.ErrRequired, link.ErrTCPMode}
 
 func linkError(err error) *Error {
+	// Причина недопустимого поля - постоянный текст без значения.
+	var fe *link.FieldError
+	if errors.As(err, &fe) {
+		return newError(codeBadLink, fe.Err.Error(), err)
+	}
 	for _, known := range linkRefusals {
 		if errors.Is(err, known) {
 			return newError(codeBadLink, known.Error(), known)
@@ -418,6 +447,62 @@ func (a *API) SetWGConfig(id, text string) error {
 			return newError(codeBadConfig, "конфиг WireGuard не разобран: проверьте, что вставлен весь файл", nil)
 		}
 		p.WGConfig = text
+		return nil
+	})
+}
+
+// UpdateProfile меняет параметры сохранённого профиля. Проверка та же, что у импорта по
+// ссылке (link.Validate), поэтому правка не сохранит то, что ядро отвергнет при подключении.
+// Идущее подключение правка не трогает: служба получит профиль при следующем Connect.
+func (a *API) UpdateProfile(id string, e ProfileEdit) error {
+	return a.updateProfile(id, func(p *model.Profile) *Error {
+		next := *p
+		next.Name = strings.TrimSpace(e.Name)
+		next.Peer = strings.TrimSpace(e.Peer)
+		if next.Name == "" {
+			next.Name = next.Peer
+		}
+		next.Transport = strings.TrimSpace(e.Transport)
+		next.Threads = e.Threads
+		next.StreamsPerCred = e.StreamsPerCred
+		next.ObfProfile = strings.TrimSpace(e.ObfProfile)
+		if next.ObfProfile == "" {
+			next.ObfProfile = "none"
+		}
+		// Пустой ключ оставляет прежний, в том числе при none: обфускацию можно выключить и
+		// включить обратно, не вводя ключ заново.
+		if key := strings.TrimSpace(e.ObfKey); key != "" {
+			next.ObfKey = strings.ToLower(key)
+		}
+		next.ObfTimingMs = e.ObfTimingMs
+		next.DNSMode = strings.TrimSpace(e.DNSMode)
+		next.DNSServers = nil
+		for _, s := range e.DNSServers {
+			if s = strings.TrimSpace(s); s != "" {
+				next.DNSServers = append(next.DNSServers, s)
+			}
+		}
+		next.MTU = e.MTU
+
+		if err := link.Validate(next); err != nil {
+			var fe *link.FieldError
+			if !errors.As(err, &fe) {
+				return newError(codeBadField, "значение не подошло", nil)
+			}
+			msg := fe.Err.Error()
+			if fe.Field == model.FieldProvider {
+				msg = "провайдер профиля не поддерживается, импортируйте профиль заново"
+			}
+			return &Error{Code: codeBadField, Message: msg, Fields: []model.Field{fe.Field}}
+		}
+		// Конфиг без MTU работает только с MTU профиля: та же проверка, что у SetWGConfig.
+		if next.WGConfig != "" && next.MTU != p.MTU {
+			if _, err := wgconf.ParseForTunnel(next.WGConfig, next.MTU); err != nil {
+				return &Error{Code: codeBadField, Message: "в конфиге WireGuard нет MTU, задайте его здесь",
+					Fields: []model.Field{model.FieldMTU}}
+			}
+		}
+		*p = next
 		return nil
 	})
 }
