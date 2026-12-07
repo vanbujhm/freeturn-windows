@@ -98,6 +98,7 @@ export const unknownSkipReason = "правило не подошло";
 // Тексты кодов ошибок API (cmd/freeturn/api.go).
 export const apiErrors: Record<string, string> = {
   bad_link: "Ссылка не подошла",
+  bad_field: "Значение не подошло",
   bad_rule: "Правило не подошло",
   bad_config: "Конфиг WireGuard не подошёл, проверьте, что вставлен весь файл",
   bad_call_link: "Ссылка на звонок пуста или неверна",
@@ -122,7 +123,7 @@ export const apiErrors: Record<string, string> = {
 // У этих кодов служба называет точную причину, она показывается после основного текста.
 export const apiErrorsWithReason = new Set(["bad_link", "bad_rule", "bad_app"]);
 // У этих кодов сообщение службы это готовая фраза, и показывается она одна.
-export const apiErrorsReasonOnly = new Set(["bad_config"]);
+export const apiErrorsReasonOnly = new Set(["bad_config", "bad_field"]);
 
 export const unknownApiError = "Что-то пошло не так";
 
@@ -130,6 +131,18 @@ export const unknownApiError = "Что-то пошло не так";
 export const fields: Record<string, string> = {
   callLink: "ссылка на звонок",
   wgConfig: "конфиг WireGuard",
+  name: "название",
+  provider: "провайдер",
+  peer: "сервер",
+  transport: "транспорт",
+  threads: "потоки",
+  streamsPerCred: "потоков на учётку",
+  obfProfile: "обфускация",
+  obfKey: "ключ обфускации",
+  obfTimingMs: "тайминг обфускации",
+  dnsMode: "режим DNS",
+  dnsServers: "DNS-серверы",
+  mtu: "MTU",
 };
 
 export const kinds: Record<string, string> = {
@@ -199,6 +212,29 @@ export const profiles = {
   fileFailed: "Не удалось прочитать файл",
   save: "Сохранить",
   saved: "Сохранено",
+  // Форма параметров профиля в блоке «Изменить».
+  form: {
+    title: "Параметры",
+    connectedHint: "Профиль подключён: изменения вступят в силу после переподключения",
+    name: "Название",
+    peer: "Сервер",
+    peerPlaceholder: "хост:порт",
+    transport: "Транспорт",
+    threads: "Потоки",
+    streamsPerCred: "Потоков на учётку",
+    obfProfile: "Обфускация",
+    obfTimingMs: "Тайминг, мс",
+    obfKey: "Ключ обфускации",
+    keySet: "Ключ задан, оставьте пустым, чтобы не менять",
+    keyEmpty: "64 шестнадцатеричных символа",
+    dnsMode: "Режим DNS",
+    dnsServers: "DNS-серверы",
+    dnsServersPlaceholder: "1.1.1.1, 8.8.8.8",
+    mtu: "MTU",
+    default: "по умолчанию",
+    fromConfig: "из конфига",
+    notInteger: "Нужно целое число",
+  },
   delete: "Удалить",
   deleteTitle: "Удалить профиль?",
   deleteText: (name: string) =>

@@ -1,4 +1,5 @@
-// Профили: импорт по ссылке с подтверждением, список, дополнение недостающих полей, удаление.
+// Профили: импорт по ссылке с подтверждением, список, правка параметров и дополнение
+// недостающих полей, удаление.
 import { Clipboard } from "@wailsio/runtime";
 import type { ImportPreview, ProfileView } from "../../bindings/github.com/vanbujhm/freeturn-windows/cmd/freeturn/index.js";
 import { API, fail, loadBanners, loadProfiles, loadSettings } from "../api";
@@ -6,12 +7,16 @@ import { confirmDialog, copyText, h, toast } from "../dom";
 import { describeFields, toApiError } from "../state";
 import { type Screen, state, subscribe } from "../store";
 import * as S from "../strings";
+import { createProfileForm, type ProfileForm } from "./profile-form";
 
 export function createProfiles(): Screen {
   // Профили, у которых раскрыто «Изменить»: список перестраивается, а выбор остаётся.
   const opened = new Set<string>();
   let preview: ImportPreview | null = null;
   let busy = false;
+  // Формы параметров текущего списка: статус обновляет у них подсказку, не перестраивая список,
+  // иначе каждое обновление статуса стирало бы ввод.
+  let forms: ProfileForm[] = [];
 
   const corruptBox = h("div", { class: "banner bad stack", hidden: true });
   const previewBox = h("div", { class: "card stack", hidden: true });
@@ -192,6 +197,7 @@ export function createProfiles(): Screen {
       list.replaceChildren(h("p", { class: "muted center-text", text: S.profiles.empty }));
       return;
     }
+    forms = [];
     list.replaceChildren(...state.profiles.map(profileCard));
   }
 
@@ -205,6 +211,9 @@ export function createProfiles(): Screen {
       if (details.open) opened.add(p.ID);
       else opened.delete(p.ID);
     });
+    const form = createProfileForm(p);
+    forms.push(form);
+    details.append(form.el);
     if (p.Provider !== "direct") details.append(callLinkEditor(p));
     details.append(wgEditor(p));
 
@@ -335,6 +344,7 @@ export function createProfiles(): Screen {
 
   subscribe("profiles", renderList);
   subscribe("banners", renderBanner);
+  subscribe("status", () => forms.forEach((f) => f.refresh()));
   subscribe("import", takeImport);
   renderList();
   renderBanner();

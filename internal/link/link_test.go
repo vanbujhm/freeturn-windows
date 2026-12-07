@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/vanbujhm/freeturn-windows/internal/model"
@@ -29,12 +30,15 @@ func base(extra map[string]any) map[string]any {
 	return m
 }
 
+// testKey - ключ обфускации в виде, который примет ядро: 32 байта hex.
+var testKey = strings.Repeat("ab", 32)
+
 func TestParseFull(t *testing.T) {
 	raw := encode(map[string]any{
 		"v": 1, "provider": "vk", "peer": "203.0.113.5:56000", "transport": "udp",
-		"obf": "quic", "key": "ZmFrZS1rZXk", "timing": 20, "n": 10, "spc": 4,
+		"obf": "rtpopus2", "key": testKey, "timing": 20, "n": 10, "spc": 4,
 		"cid": "0123456789abcdef", "vk": "https://example.test/call/FAKE",
-		"dns": "custom", "dnss": "1.1.1.1, ,8.8.8.8 ", "name": "Тест",
+		"dns": "doh", "dnss": "1.1.1.1, ,8.8.8.8 ", "name": "Тест",
 		"wg": "[Interface]\nPrivateKey = ZmFrZQ==\n", "mtu": 1300,
 	})
 	p, err := Parse(raw)
@@ -42,10 +46,10 @@ func TestParseFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Name != "Тест" || p.Provider != "vk" || p.Peer != "203.0.113.5:56000" ||
-		p.Transport != "udp" || p.ObfProfile != "quic" || p.ObfKey != "ZmFrZS1rZXk" ||
+		p.Transport != "udp" || p.ObfProfile != "rtpopus2" || p.ObfKey != testKey ||
 		p.ObfTimingMs != 20 || p.Threads != 10 || p.StreamsPerCred != 4 || p.MTU != 1300 ||
 		p.ClientID != "0123456789abcdef" || p.CallLink != "https://example.test/call/FAKE" ||
-		p.DNSMode != "custom" || !slices.Equal(p.DNSServers, []string{"1.1.1.1", "8.8.8.8"}) ||
+		p.DNSMode != "doh" || !slices.Equal(p.DNSServers, []string{"1.1.1.1", "8.8.8.8"}) ||
 		p.WGConfig != "[Interface]\nPrivateKey = ZmFrZQ==\n" {
 		t.Fatalf("профиль не совпал: %+v", p)
 	}
@@ -266,5 +270,16 @@ func TestNewClientIDFormat(t *testing.T) {
 	}
 	if a == b {
 		t.Fatal("два Client ID совпали")
+	}
+}
+
+func TestParseRejectsBadField(t *testing.T) {
+	_, err := Parse(encode(base(map[string]any{"dns": "custom"})))
+	if !errors.Is(err, ErrField) || !errors.Is(err, ErrDNSMode) {
+		t.Fatalf("недопустимый режим DNS: %v", err)
+	}
+	_, err = Parse(encode(base(map[string]any{"obf": "rtpopus", "key": "ZmFrZS1rZXk"})))
+	if !errors.Is(err, ErrObfKey) {
+		t.Fatalf("ключ не в hex: %v", err)
 	}
 }

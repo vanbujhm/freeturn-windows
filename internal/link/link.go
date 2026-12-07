@@ -88,6 +88,10 @@ func Parse(raw string) (model.Profile, error) {
 	if strings.TrimSpace(p.ObfProfile) == "" {
 		p.ObfProfile = "none"
 	}
+	// Значение, которое ядро отвергнет при подключении, отклоняется уже при вставке.
+	if err := Validate(p); err != nil {
+		return model.Profile{}, err
+	}
 	return p, nil
 }
 
