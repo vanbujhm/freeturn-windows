@@ -751,3 +751,17 @@ details.edit[open] {
   flex-direction: column;
   gap: 12px;
 }
+
+/* Форма параметров профиля: поля в строке делят ширину, отвергнутое поле подсвечено. */
+
+.row > .field {
+  flex: 1;
+}
+
+.input.invalid {
+  border-color: var(--bad);
+}
+
+.bad-text {
+  color: var(--bad);
+}
